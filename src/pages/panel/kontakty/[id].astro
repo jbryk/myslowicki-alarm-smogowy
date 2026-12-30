@@ -27,6 +27,15 @@ const reason = marketabilityReason(contact);
 const memberIds = new Set(memberOf.map((l) => l.id));
 const availableLists = lists.filter((l) => !memberIds.has(l.id));
 const blocked = Boolean(contact.unsubscribed_at || contact.suppressed_reason);
+const EVENT_LABELS: Record<string, string> = {
+  zgoda: 'zgoda',
+  wypis: 'wypis',
+  odbicie_twarde: 'odbicie (adres nie działa)',
+  skarga: 'skarga na spam',
+  reczne_wlaczenie: 'włączone ręcznie',
+  reczne_wylaczenie: 'wyłączone ręcznie',
+  import: 'import',
+};
 const blockLabel = contact.unsubscribed_at ? 'wypisany' : contact.suppressed_reason ? `zablokowany (${contact.suppressed_reason})` : '';
 ---
 
@@ -74,7 +83,7 @@ const blockLabel = contact.unsubscribed_at ? 'wypisany' : contact.suppressed_rea
   </section>
 
   <section class="p-card" id="wypis">
-    <h2 class="h2">Wypis i zdarzenia</h2>
+    <h2 class="h2">Zgoda i wypis</h2>
     {blocked ? (
       <p class="p-alert err">
         {contact.unsubscribed_at
@@ -82,8 +91,27 @@ const blockLabel = contact.unsubscribed_at ? 'wypisany' : contact.suppressed_rea
           : `Zablokowany (${contact.suppressed_reason}) ${contact.suppressed_at?.slice(0, 10) ?? ''}. Nie dostanie kolejnych wysyłek.`}
       </p>
     ) : (
-      <p class="muted small">Adres nie jest wypisany. Wypis działa sam: link w każdej wysyłce.</p>
+      <p class="muted small">
+        {contact.consent_marketing
+          ? `Zgoda od ${contact.consent_at?.slice(0, 10) ?? ''} (${contact.consent_source ?? ''}).`
+          : 'Brak wpisanej zgody. Jest potrzebna tylko dla kategorii „Mieszkaniec” i „Nieprzypisany”.'}
+        {' '}Link wypisu jest w każdej wysyłce, a tu wypiszesz osobę, która poprosi o to mailem lub telefonicznie.
+      </p>
     )}
+    <div class="p-row">
+      {isAdmin && !blocked && !contact.consent_marketing && (
+        <>
+          <input class="p-input sm" id="zgoda-zrodlo" maxlength="200" placeholder="skąd zgoda, np. zapis na spotkaniu 5.01.2027" aria-label="Skąd zgoda" style="max-width:340px" />
+          <button class="p-btn ghost sm" type="button" data-zgoda="zgoda">Wpisz zgodę</button>
+        </>
+      )}
+      {!blocked && contact.consent_marketing && <button class="p-btn ghost sm" type="button" data-zgoda="cofnij_zgode">Cofnij zgodę</button>}
+      {!contact.unsubscribed_at && <button class="p-btn danger sm" type="button" data-zgoda="wypisz">Wypisz z wysyłek</button>}
+      {isAdmin && !contact.unsubscribed_at && contact.suppressed_reason === 'odbicie' && (
+        <button class="p-btn ghost sm" type="button" data-zgoda="odblokuj">Odblokuj adres</button>
+      )}
+      <span class="msg muted small" id="msg-zgoda"></span>
+    </div>
     <h3 class="h3">Historia zdarzeń</h3>
     {history.length ? (
       <div class="scroll">
@@ -93,7 +121,7 @@ const blockLabel = contact.unsubscribed_at ? 'wypisany' : contact.suppressed_rea
             {history.map((h) => (
               <tr>
                 <td class="small">{h.at.slice(0, 16).replace('T', ' ')}</td>
-                <td>{h.event}</td>
+                <td>{EVENT_LABELS[h.event] ?? h.event}</td>
                 <td class="small">{h.source ?? ''}</td>
                 <td class="small muted">{h.detail ?? ''}</td>
                 <td class="small">{h.actor ?? 'system'}</td>
@@ -186,6 +214,22 @@ const blockLabel = contact.unsubscribed_at ? 'wypisany' : contact.suppressed_rea
     const { ok, out } = await post('/api/panel/kontakty/kategorie', { ids: [id], accept: true });
     show('msg-kat', ok ? 'Zatwierdzono.' : out.error ?? 'Błąd zapisu.', ok);
     if (ok) reloadSoon();
+  });
+
+  const CONFIRM: Record<string, string> = {
+    wypisz: 'Wypisać ten adres ze wszystkich wysyłek? Tego nie da się cofnąć w panelu.',
+    odblokuj: 'Odblokować adres? Zrób to tylko, gdy wiesz, że skrzynka znów działa.',
+  };
+  document.querySelectorAll<HTMLButtonElement>('button[data-zgoda]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const akcja = btn.dataset.zgoda as string;
+      const zrodlo = (document.getElementById('zgoda-zrodlo') as HTMLInputElement | null)?.value.trim();
+      if (akcja === 'zgoda' && !zrodlo) return show('msg-zgoda', 'Wpisz, skąd jest zgoda.', false);
+      if (CONFIRM[akcja] && !confirm(CONFIRM[akcja])) return;
+      const { ok, out } = await post('/api/panel/kontakty/zgoda', { id, akcja, zrodlo });
+      show('msg-zgoda', ok ? 'Zapisano.' : out.error ?? 'Błąd zapisu.', ok);
+      if (ok) reloadSoon();
+    });
   });
 
   document.getElementById('list-add')?.addEventListener('click', async () => {

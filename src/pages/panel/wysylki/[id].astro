@@ -1,7 +1,8 @@
 ---
 import PanelLayout from '../../../components/panel/PanelLayout.astro';
 import { getUser } from '../../../lib/panel/auth';
-import { CAMPAIGN_STATUS_LABELS, campaignStats, getCampaign } from '../../../lib/wysylki/campaign';
+import EdytorTresci from '../../../components/panel/EdytorTresci.astro';
+import { CAMPAIGN_STATUS_LABELS, campaignResults, campaignStats, getCampaign } from '../../../lib/wysylki/campaign';
 import { renderCampaign, hashCampaignContent } from '../../../lib/wysylki/compose';
 import { selectionSummary } from '../../../lib/wysylki/selection';
 import { SKIP_REASON_LABELS } from '../../../lib/kontakty/model';
@@ -30,6 +31,17 @@ const preview = c
   ? renderCampaign(c, { id: null, name: 'Anna Kowalska', company: 'Przykładowa firma', email: 'anna@example.com' })
   : null;
 const draft = c?.status === 'szkic';
+const RESULTS_MAX = 1000;
+const results = c && !draft ? (await withTables(() => campaignResults(id, RESULTS_MAX), [])).value : [];
+const canDelete = c?.status === 'szkic' || c?.status === 'zakonczona' || c?.status === 'anulowana';
+const canCancel = c?.status === 'potwierdzona' || c?.status === 'wstrzymana';
+const RECIPIENT_LABELS: Record<string, string> = {
+  czeka: 'czeka',
+  w_trakcie: 'w trakcie',
+  wyslany: 'wysłano',
+  blad: 'błąd',
+  pominiety: 'pominięto',
+};
 const canSend = c?.status === 'potwierdzona' || c?.status === 'wysylana';
 const KIND_LABELS: Record<string, string> = {
   odbicie: 'odbicia (adres nieistniejący)',
@@ -61,8 +73,12 @@ const left = (st?.byStatus?.czeka ?? 0) + (st?.byStatus?.w_trakcie ?? 0);
           </p>
         </div>
         <p class="p-row">
-          <a class="p-btn ghost" href={`/panel/wysylki/${c.id}/odbiorcy/`}>Odbiorcy</a>
+          <button class="p-btn ghost sm" type="button" data-copy="1">Kopiuj z odbiorcami</button>
+          <button class="p-btn ghost sm" type="button" data-copy="0">Kopiuj samą treść</button>
+          {canCancel && <button class="p-btn danger sm" type="button" id="cancel-btn">Anuluj wysyłkę</button>}
+          {canDelete && <button class="p-btn danger sm" type="button" id="delete-btn" data-name={c.name}>Usuń</button>}
         </p>
+        <p class="small msg" id="top-msg" role="status"></p>
       </div>
 
       <section class="p-card">
@@ -73,8 +89,8 @@ const left = (st?.byStatus?.czeka ?? 0) + (st?.byStatus?.w_trakcie ?? 0);
             <input class="p-input" id="e-name" name="name" maxlength="200" value={c.name} required />
             <label class="p-label" for="e-subject">Temat</label>
             <input class="p-input" id="e-subject" name="subject" maxlength="200" value={c.subject} required />
-            <label class="p-label" for="e-body">Treść (HTML z dozwolonymi tagami)</label>
-            <textarea class="p-textarea" id="e-body" name="body_html" rows="12" required>{c.body_html}</textarea>
+            <p class="p-label">Treść</p>
+            <EdytorTresci id="edytor" html={c.body_html} />
             <div class="p-grid cols-2">
               <div>
                 <label class="p-label" for="e-reply">Adres odpowiedzi</label>
@@ -174,7 +190,7 @@ const left = (st?.byStatus?.czeka ?? 0) + (st?.byStatus?.w_trakcie ?? 0);
         {st && (
           <>
             <p class="small">
-              {Object.entries(st.byStatus).map(([k, v]) => `${k}: ${v}`).join(' · ') || 'Brak odbiorców.'}
+              {Object.entries(st.byStatus).map(([k, v]) => `${RECIPIENT_LABELS[k] ?? k}: ${v}`).join(' · ') || 'Brak odbiorców.'}
             </p>
             <ul class="small">
               {Object.entries(st.byKind).map(([k, v]) => (
@@ -183,10 +199,35 @@ const left = (st?.byStatus?.czeka ?? 0) + (st?.byStatus?.w_trakcie ?? 0);
             </ul>
           </>
         )}
+        {results.length > 0 && (
+          <details>
+            <summary class="p-link">Pokaż adresy i wyniki ({results.length})</summary>
+            <div class="scroll">
+              <table class="p-table">
+                <thead><tr><th>E-mail</th><th>Nazwa</th><th>Wynik</th><th>Powód</th><th>Wysłano</th></tr></thead>
+                <tbody>
+                  {results.map((r) => (
+                    <tr>
+                      <td>{r.contact_id ? <a class="p-link" href={`/panel/kontakty/${r.contact_id}/`}>{r.email}</a> : r.email}</td>
+                      <td>{r.name ?? '–'}</td>
+                      <td>{RECIPIENT_LABELS[r.status] ?? r.status}</td>
+                      <td class="small muted">{[r.error_kind && (KIND_LABELS[r.error_kind] ?? r.error_kind), r.error].filter(Boolean).join(': ')}</td>
+                      <td class="small">{r.sent_at ? r.sent_at.slice(0, 16).replace('T', ' ') : '–'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {results.length === RESULTS_MAX && <p class="small muted">Pokazujemy pierwszych {RESULTS_MAX} adresów, błędy na początku.</p>}
+          </details>
+        )}
       </section>
     </div>
+  )}
+</PanelLayout>
 
     <script>
+      import { initEditor } from '../../../scripts/panel-editor';
       (() => {
         const root = document.getElementById('root');
         if (!root) return;
@@ -220,6 +261,44 @@ const left = (st?.byStatus?.czeka ?? 0) + (st?.byStatus?.w_trakcie ?? 0);
           }
         }
 
+        const editor = initEditor('edytor');
+        // Test, potwierdzenie i kopia działają na zapisanej treści, więc niezapisane zmiany je blokują.
+        let dirty = false;
+        const unsaved = (msgId: string) => {
+          if (dirty) say(msgId, 'Masz niezapisane zmiany. Najpierw kliknij „Zapisz zmiany”.');
+          return dirty;
+        };
+        $('edit')?.addEventListener('input', () => { dirty = true; });
+        addEventListener('beforeunload', (e) => { if (dirty) e.preventDefault(); });
+
+        document.querySelectorAll<HTMLButtonElement>('button[data-copy]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            if (unsaved('top-msg')) return;
+            btn.disabled = true;
+            const r = await post('kopia', { odbiorcy: btn.dataset.copy === '1' });
+            if (r.ok) window.location.href = `/panel/wysylki/${r.data.id}/`;
+            else { btn.disabled = false; say('top-msg', r.data.error || 'Nie udało się skopiować.'); }
+          });
+        });
+        $('cancel-btn')?.addEventListener('click', async () => {
+          if (!confirm('Anulować wysyłkę? Pozostałe adresy nie dostaną wiadomości. Tego nie da się cofnąć.')) return;
+          const r = await post('anuluj', {});
+          if (r.ok) window.location.reload();
+          else say('top-msg', r.data.error || 'Nie udało się anulować.');
+        });
+        $('delete-btn')?.addEventListener('click', async (e) => {
+          const nazwa = (e.currentTarget as HTMLElement).dataset.name;
+          if (!confirm(`Usunąć wysyłkę „${nazwa}” razem z wynikami? Tego nie da się cofnąć. Kontakty zostają.`)) return;
+          try {
+            const res = await fetch(`/api/panel/wysylki/${id}`, { method: 'DELETE', headers: JSON_HDR, body: JSON.stringify({ nazwa }) });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok) { dirty = false; window.location.href = '/panel/wysylki/'; }
+            else say('top-msg', data.error || 'Nie udało się usunąć.');
+          } catch {
+            say('top-msg', NETWORK_ERROR);
+          }
+        });
+
         $('edit')?.addEventListener('submit', async (e) => {
           e.preventDefault();
           const f = new FormData(e.target as HTMLFormElement);
@@ -228,12 +307,12 @@ const left = (st?.byStatus?.czeka ?? 0) + (st?.byStatus?.w_trakcie ?? 0);
             const res = await fetch(`/api/panel/wysylki/${id}`, {
               method: 'PATCH', headers: JSON_HDR,
               body: JSON.stringify({
-                name: f.get('name'), subject: f.get('subject'), body_html: f.get('body_html'),
+                name: f.get('name'), subject: f.get('subject'), body_html: editor?.value() ?? '',
                 reply_to: f.get('reply_to') || null, daily_limit: Number(f.get('daily_limit') || 250),
               }),
             });
             const data = await res.json().catch(() => ({}));
-            if (res.ok) window.location.reload();
+            if (res.ok) { dirty = false; window.location.reload(); }
             else say('edit-msg', data.error || 'Nie udało się zapisać.');
           } catch {
             say('edit-msg', NETWORK_ERROR);
@@ -241,12 +320,14 @@ const left = (st?.byStatus?.czeka ?? 0) + (st?.byStatus?.w_trakcie ?? 0);
         });
 
         $('test-btn')?.addEventListener('click', async () => {
+          if (unsaved('test-msg')) return;
           say('test-msg', 'Wysyłanie testu…');
           const r = await post('test', {});
           say('test-msg', r.ok ? 'Test wysłany na Twój adres.' : (r.data.error || 'Nie udało się wysłać testu.'));
         });
 
         $('confirm-btn')?.addEventListener('click', async () => {
+          if (unsaved('confirm-msg')) return;
           if (!confirm('Potwierdzić? Po potwierdzeniu treść i odbiorcy są zamrożeni.')) return;
           say('confirm-msg', 'Potwierdzanie…');
           const r = await post('potwierdz', { expectedHash: hash });
@@ -308,8 +389,6 @@ const left = (st?.byStatus?.czeka ?? 0) + (st?.byStatus?.w_trakcie ?? 0);
         stopBtn?.addEventListener('click', () => { stopRequested = true; say('send-msg', 'Zatrzymywanie po bieżącej porcji…'); });
       })();
     </script>
-  )}
-</PanelLayout>
 
 <style>
   .preview { width: 100%; height: 460px; border: 1px solid #e2e8ee; border-radius: 8px; background: #fff; }

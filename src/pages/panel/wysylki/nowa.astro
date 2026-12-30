@@ -1,11 +1,21 @@
 ---
 import PanelLayout from '../../../components/panel/PanelLayout.astro';
+import EdytorTresci from '../../../components/panel/EdytorTresci.astro';
 import { getUser } from '../../../lib/panel/auth';
+import { CATEGORY_LABELS, CONTACT_CATEGORIES } from '../../../lib/kontakty/model';
+import { recipientGroups } from '../../../lib/wysylki/selection';
+import { MIGRATION_HINT, withTables } from '../../../lib/wspolne/db-ready';
 
+// Nowa wysyłka na jednej stronie: do kogo, co i ustawienia. Zapis tworzy szkic, nic nie wychodzi.
 export const prerender = false;
 const user = await getUser(Astro.cookies);
 if (!user) return Astro.redirect('/admin/');
 const isAdmin = user.role === 'admin';
+const empty: Awaited<ReturnType<typeof recipientGroups>> = { categories: [], lists: [] };
+const { value: groups, missing } = isAdmin ? await withTables(() => recipientGroups(), empty) : { value: empty, missing: false };
+const counts = new Map(groups.categories.map((g) => [g.category, g.n]));
+const cats = CONTACT_CATEGORIES.filter((c) => (counts.get(c) ?? 0) > 0);
+const lista = Astro.url.searchParams.get('lista') ?? '';
 ---
 
 <PanelLayout title="Nowa wysyłka" user={user} active="wysylki" wide>
@@ -13,70 +23,137 @@ const isAdmin = user.role === 'admin';
   <p class="p-sub"><a class="p-link" href="/panel/wysylki/">← Wszystkie wysyłki</a></p>
 
   {!isAdmin && <div class="p-alert err">Ta sekcja jest tylko dla administratora.</div>}
+  {missing && <div class="p-alert err">{MIGRATION_HINT}</div>}
 
-  {isAdmin && (
-    <form class="p-card" id="nowa">
-      <label class="p-label" for="name">Nazwa wysyłki (dla siebie)</label>
-      <input class="p-input" id="name" name="name" maxlength="200" required />
-
-      <label class="p-label" for="subject">Temat</label>
-      <input class="p-input" id="subject" name="subject" maxlength="200" required />
-
-      <label class="p-label" for="body_html">Treść</label>
-      <textarea class="p-textarea" id="body_html" name="body_html" rows="14" required></textarea>
-      <p class="small muted">
-        Zmienne: {'{{imie}}'} i {'{{firma}}'}. Zapas po kresce: {'{{imie|Szanowni Państwo}}'}.
-        Dozwolone tagi: p, br, strong, em, a (tylko https), ul, ol, li, h2, h3, img (tylko https). Reszta zostanie usunięta.
-        Stopka z danymi nadawcy i link wypisu dodają się same.
-      </p>
-
-      <div class="p-grid cols-2">
-        <div>
-          <label class="p-label" for="reply_to">Adres odpowiedzi (puste = kontakt@myslowicki-alarm-smogowy.pl)</label>
-          <input class="p-input" id="reply_to" name="reply_to" type="email" maxlength="254" />
+  {isAdmin && !missing && (
+    <form id="nowa">
+      <section class="p-card">
+        <h2 class="step-title"><span class="step-no">1</span> Do kogo</h2>
+        <p class="p-alert" id="z-kontaktow" hidden></p>
+        <div class="chips">
+          <span class="p-label">Kategorie</span>
+          {cats.map((c) => (
+            <label class="chip"><input type="checkbox" name="kategoria" value={c} /> {CATEGORY_LABELS[c]} <b>{counts.get(c)}</b></label>
+          ))}
+          {cats.length === 0 && <span class="muted small">Brak kontaktów, do których można pisać.</span>}
         </div>
-        <div>
-          <label class="p-label" for="daily_limit">Limit dzienny tej wysyłki</label>
-          <input class="p-input" id="daily_limit" name="daily_limit" type="number" min="1" max="20000" value="250" />
+        <div class="chips">
+          <span class="p-label">Listy</span>
+          {groups.lists.map((l) => (
+            <label class="chip"><input type="checkbox" name="lista" value={l.id} checked={l.id === lista} /> {l.name} <b>{l.n}</b></label>
+          ))}
+          {groups.lists.length === 0 && <span class="muted small">Brak list. Utworzysz je w Kontaktach.</span>}
         </div>
-      </div>
+        <p class="p-help">Liczby pokazują adresy, do których można wysłać. Ten sam adres dostanie wiadomość raz. Pojedyncze osoby dodasz lub odejmiesz po zapisaniu szkicu.</p>
+      </section>
 
-      <p class="p-row">
-        <button class="p-btn" type="submit">Zapisz szkic</button>
-        <span class="msg small" id="msg" role="status"></span>
-      </p>
+      <section class="p-card">
+        <h2 class="step-title"><span class="step-no">2</span> Wiadomość</h2>
+        <label class="p-label" for="name">Nazwa wysyłki (dla siebie)</label>
+        <input class="p-input" id="name" name="name" maxlength="200" required />
+        <label class="p-label" for="subject">Temat</label>
+        <input class="p-input" id="subject" name="subject" maxlength="200" required />
+        <p class="p-label">Treść</p>
+        <EdytorTresci id="edytor" />
+      </section>
+
+      <section class="p-card">
+        <h2 class="step-title"><span class="step-no">3</span> Ustawienia</h2>
+        <div class="p-grid cols-2">
+          <div>
+            <label class="p-label" for="reply_to">Adres odpowiedzi (puste = kontakt@myslowicki-alarm-smogowy.pl)</label>
+            <input class="p-input" id="reply_to" name="reply_to" type="email" maxlength="254" />
+          </div>
+          <div>
+            <label class="p-label" for="daily_limit">Najwyżej tyle wiadomości dziennie</label>
+            <input class="p-input" id="daily_limit" name="daily_limit" type="number" min="1" max="20000" value="250" />
+          </div>
+        </div>
+        <p class="p-row">
+          <button class="p-btn" type="submit">Zapisz szkic</button>
+          <span class="muted small">Nic jeszcze nie zostanie wysłane. Dalej zobaczysz podgląd i wyślesz test do siebie.</span>
+        </p>
+        <p class="p-alert err" id="msg" role="status" hidden></p>
+      </section>
     </form>
-
-    <script>
-      const form = document.getElementById('nowa') as HTMLFormElement;
-      const msg = document.getElementById('msg') as HTMLElement;
-      form.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        msg.textContent = 'Zapisywanie…';
-        const fd = new FormData(form);
-        const body = {
-          name: fd.get('name'),
-          subject: fd.get('subject'),
-          body_html: fd.get('body_html'),
-          reply_to: fd.get('reply_to') || null,
-          daily_limit: Number(fd.get('daily_limit') || 250),
-        };
-        try {
-          const res = await fetch('/api/panel/wysylki', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body),
-          });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) {
-            msg.textContent = data.error || 'Nie udało się zapisać.';
-            return;
-          }
-          window.location.href = `/panel/wysylki/${data.id}/`;
-        } catch {
-          msg.textContent = 'Brak połączenia z serwerem. Spróbuj ponownie.';
-        }
-      });
-    </script>
   )}
 </PanelLayout>
+
+<script>
+  import { initEditor } from '../../../scripts/panel-editor';
+
+  const form = document.getElementById('nowa') as HTMLFormElement | null;
+  if (form) {
+    const editor = initEditor('edytor');
+    const msg = document.getElementById('msg') as HTMLElement;
+    const fail = (t: string) => {
+      msg.textContent = t;
+      msg.hidden = false;
+    };
+
+    // Kontakty zaznaczone na liście kontaktów (przycisk „Napisz do zaznaczonych”).
+    const KEY = 'panel-wysylka-odbiorcy';
+    let cel: Record<string, unknown> | null = null;
+    const info = document.getElementById('z-kontaktow') as HTMLElement;
+    if (new URLSearchParams(location.search).has('zaznaczone')) {
+      try {
+        const saved = JSON.parse(sessionStorage.getItem(KEY) || 'null');
+        if (saved?.cel) {
+          cel = saved.cel;
+          info.textContent = `Zaznaczone w Kontaktach: ${Number(saved.n)}. `;
+          const drop = document.createElement('button');
+          drop.type = 'button';
+          drop.className = 'p-link';
+          drop.textContent = 'Nie dodawaj ich';
+          drop.addEventListener('click', () => {
+            cel = null;
+            sessionStorage.removeItem(KEY);
+            info.hidden = true;
+          });
+          info.append(drop);
+          info.hidden = false;
+        }
+      } catch { /* uszkodzony zapis: zaczynamy bez zaznaczonych */ }
+    }
+
+    let dirty = false;
+    form.addEventListener('input', () => (dirty = true));
+    addEventListener('beforeunload', (e) => {
+      if (dirty) e.preventDefault();
+    });
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+      const fd = new FormData(form);
+      const body = {
+        name: fd.get('name'),
+        subject: fd.get('subject'),
+        body_html: editor?.value() ?? '',
+        reply_to: fd.get('reply_to') || null,
+        daily_limit: Number(fd.get('daily_limit') || 250),
+        odbiorcy: { kategorie: fd.getAll('kategoria'), listy: fd.getAll('lista'), ...(cel ? { cel } : {}) },
+      };
+      msg.hidden = true;
+      btn.disabled = true;
+      try {
+        const res = await fetch('/api/panel/wysylki', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) fail(data.error || 'Nie udało się zapisać.');
+        else {
+          dirty = false;
+          sessionStorage.removeItem(KEY);
+          location.href = `/panel/wysylki/${data.id}/`;
+          return;
+        }
+      } catch {
+        fail('Brak połączenia z serwerem. Spróbuj ponownie.');
+      }
+      btn.disabled = false;
+    });
+  }
+</script>

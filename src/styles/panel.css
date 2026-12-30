@@ -1519,3 +1519,20 @@ tr.is-saved td {
   width: auto;
   min-width: 190px;
 }
+/* Atrybut hidden wygrywa z display ustawionym w klasach (przyciski, wiersze). */
+.panel-body [hidden] {
+  display: none !important;
+}
+.chip input {
+  margin: 0;
+}
+label.chip {
+  cursor: pointer;
+}
+.panel-body .p-h2 {
+  font-size: 1.05rem;
+  margin: 0 0 0.75rem;
+}
+.p-card form > .p-label {
+  margin-top: 0.75rem;
+}

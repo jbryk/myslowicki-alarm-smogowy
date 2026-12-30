@@ -142,6 +142,36 @@ export async function selectionSummary(campaignId: string, filter: ContactFilter
   return { selected: sel?.n ?? 0, matching: match?.n ?? 0, ok, skipped };
 }
 
+/** Grupy do wyboru przy tworzeniu wysyłki: ile adresów w kategorii i na liście naprawdę dostanie wiadomość. */
+export async function recipientGroups() {
+  const [categories, lists] = await Promise.all([
+    q<{ category: ContactCategory; n: number }>(
+      `select c.category, count(*)::int as n from contacts c where ${REASON_SQL} = 'ok' group by 1`,
+    ),
+    q<{ id: string; name: string; n: number }>(
+      `select l.id, l.name, (count(c.id) filter (where ${REASON_SQL} = 'ok'))::int as n
+         from contact_lists l
+         left join contact_list_members m on m.list_id = l.id
+         left join contacts c on c.id = m.contact_id
+        group by l.id order by l.name`,
+    ),
+  ]);
+  return { categories, lists };
+}
+
+/**
+ * Odbiorcy wybrani już przy tworzeniu wysyłki: kategorie, listy i konkretne kontakty (suma, bez powtórzeń).
+ * Nieznana kategoria to błąd, a nie pusty filtr, bo pusty filtr oznaczałby całą bazę.
+ */
+export async function addInitialRecipients(
+  campaignId: string,
+  r: { categories: ContactCategory[]; listIds: string[]; ids: string[] },
+): Promise<void> {
+  if (r.categories.length) await changeSelection(campaignId, { op: 'add', filter: { categories: r.categories } });
+  for (const listId of r.listIds) await changeSelection(campaignId, { op: 'dodaj_liste', listId });
+  if (r.ids.length) await changeSelection(campaignId, { op: 'add', ids: r.ids });
+}
+
 /** Widok kroku „Odbiorcy”: wiersze z flagą zaznaczenia i liczniki. */
 export async function loadSelectionView(
   campaignId: string,

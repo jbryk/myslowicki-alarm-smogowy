@@ -25,7 +25,7 @@ export const POST: APIRoute = async (ctx) => {
   const id = s('id', 36);
   // Akcje na istniejącej osobie wymagają poprawnego identyfikatora (bez tego zapytanie do bazy kończyłoby się błędem 500).
   if (id && !UUID.test(id)) return json({ error: 'Nieprawidłowy identyfikator osoby.' }, 400);
-  if ((p.action === 'reset' || p.action === 'delete') && !UUID.test(id)) return json({ error: 'Nieprawidłowy identyfikator osoby.' }, 400);
+  if ((p.action === 'reset' || p.action === 'delete' || p.action === 'wyloguj') && !UUID.test(id)) return json({ error: 'Nieprawidłowy identyfikator osoby.' }, 400);
   const isSelf = id === user.id;
   const isAdmin = user.role === 'admin';
   if (!isSelf && !isAdmin) return json({ error: 'Tylko administrator może zmieniać dane innych osób.' }, 403);
@@ -38,6 +38,13 @@ export const POST: APIRoute = async (ctx) => {
     if (!target.active) return json({ error: 'Osoba jest wyłączona – najpierw ją włącz.' }, 400);
     const sent = await sendPasswordLink(target.email);
     return json({ ok: true, sent });
+  }
+
+  // Zakończenie wszystkich sesji osoby (zgubiony telefon, cudzy komputer).
+  if (p.action === 'wyloguj') {
+    if (!isAdmin) return json({ error: 'Tylko administrator może wylogować inną osobę.' }, 403);
+    await q(`delete from sessions where user_id = $1`, [id]);
+    return json({ ok: true });
   }
 
   // Usunięcie osoby z panelu (jej wpisy w zapytaniach i wysyłkach zostają).
@@ -61,6 +68,10 @@ export const POST: APIRoute = async (ctx) => {
   // Nowa osoba
   if (!id) {
     if (!email) return json({ error: 'Podaj e-mail.' }, 400);
+    const jest = await one<{ active: boolean }>(`select active from users where lower(email) = $1`, [email]);
+    if (jest) {
+      return json({ error: jest.active ? 'Ta osoba jest już w zespole.' : 'Ta osoba jest w zespole, ale wyłączona. Zaznacz przy niej „aktywny”.' }, 409);
+    }
     const row = await one(
       `insert into users (email, name, title, phone, role) values ($1,$2,$3,$4,$5)
        on conflict (email) do update set active = true returning id`,

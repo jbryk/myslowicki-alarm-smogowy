@@ -98,6 +98,7 @@ const COLUMNS = [
       <p class="p-sub">Wybierz, kogo pokazać, zaznacz adresy i zapisz je jako listę do wysyłki.</p>
     </div>
     <p class="p-row">
+      <button class="p-btn sm" type="button" id="add-open" aria-expanded="false" aria-controls="add-card">+ Dodaj kontakt</button>
       <a class="p-btn ghost sm" href="/panel/kontakty/listy/">Listy ({data.lists.length})</a>
       <a class="p-btn ghost sm" href="/panel/kontakty/weryfikacja/">Weryfikacja</a>
       {isAdmin && <a class="p-btn ghost sm" href="/panel/kontakty/import/">Import</a>}
@@ -105,6 +106,38 @@ const COLUMNS = [
   </div>
 
   {missing && <div class="p-alert err">{MIGRATION_HINT}</div>}
+
+  <section class="p-card" id="add-card" hidden>
+    <h2 class="p-h2">Nowy kontakt</h2>
+    <form id="add-form">
+      <div class="p-grid cols-2">
+        <label><span class="p-label">E-mail (wymagany)</span><input class="p-input" name="email" type="email" maxlength="254" required /></label>
+        <label><span class="p-label">Kategoria (wymagana)</span>
+          <select class="p-select" name="category" required>
+            <option value="">wybierz kategorię</option>
+            {CONTACT_CATEGORIES.filter((c) => c !== 'do_usuniecia').map((c) => <option value={c}>{CATEGORY_LABELS[c]}</option>)}
+          </select>
+        </label>
+        <label><span class="p-label">Imię i nazwisko</span><input class="p-input" name="name" maxlength="200" /></label>
+        <label><span class="p-label">Firma, redakcja lub instytucja</span><input class="p-input" name="company" maxlength="200" /></label>
+        <label><span class="p-label">Telefon</span><input class="p-input" name="phone" type="tel" maxlength="40" /></label>
+        <label><span class="p-label">Stanowisko</span><input class="p-input" name="position" maxlength="200" /></label>
+        <label><span class="p-label">Etykiety (oddzielone „;”)</span><input class="p-input" name="tags" placeholder="np. radio; telewizja" /></label>
+        {isAdmin && (
+          <label><span class="p-label">Skąd zgoda na wiadomości</span>
+            <input class="p-input" name="consentSource" maxlength="200" placeholder="np. zapis na spotkaniu 5.01.2027" />
+          </label>
+        )}
+      </div>
+      <label><span class="p-label">Notatka</span><textarea class="p-textarea" name="notes" rows="2" maxlength="5000"></textarea></label>
+      {isAdmin && <p class="p-help">Zgoda jest potrzebna tylko dla kategorii „Mieszkaniec” i „Nieprzypisany”. Zostaw to pole puste, jeśli jej nie masz.</p>}
+      <div class="p-row">
+        <button class="p-btn" type="submit">Dodaj kontakt</button>
+        <button class="p-btn ghost sm" type="button" id="add-close">Zamknij</button>
+      </div>
+      <p class="p-alert" id="add-msg" role="status" hidden></p>
+    </form>
+  </section>
 
   <section class="p-card">
     <h2 class="step-title"><span class="step-no">1</span> Kogo pokazać</h2>
@@ -164,10 +197,11 @@ const COLUMNS = [
       </select>
       <input class="p-input sm" id="new-list-name" maxlength="120" placeholder="nazwa nowej listy, np. Życzenia 2026" />
       <button class="p-btn sm" type="button" data-act="lista">Zapisz zaznaczone na liście</button>
+      {isAdmin && <button class="p-btn sm" type="button" data-act="napisz">Napisz do zaznaczonych</button>}
       {currentList && <button class="p-btn ghost sm" type="button" data-act="usun-z-listy">Usuń zaznaczone z listy „{currentList.name}”</button>}
     </div>
     <details>
-      <summary class="p-link small">Zmień kategorię zaznaczonych</summary>
+      <summary class="p-link small">Kategoria, etykiety i usuwanie zaznaczonych</summary>
       <div class="p-row" style="margin-top:8px">
         <select class="p-select sm" id="bulk-cat" aria-label="Kategoria">
           <option value="">wybierz kategorię</option>
@@ -175,6 +209,17 @@ const COLUMNS = [
         </select>
         <button class="p-btn ghost sm" type="button" data-act="kategoria">Ustaw kategorię</button>
       </div>
+      <div class="p-row" style="margin-top:8px">
+        <input class="p-input sm" id="bulk-tag" list="tag-list" maxlength="60" placeholder="etykieta" aria-label="Etykieta" />
+        <button class="p-btn ghost sm" type="button" data-act="etykieta-dodaj">Dodaj etykietę</button>
+        <button class="p-btn ghost sm" type="button" data-act="etykieta-usun">Usuń etykietę</button>
+      </div>
+      {isAdmin && (
+        <div class="p-row" style="margin-top:8px">
+          <button class="p-btn danger sm" type="button" data-act="usun">Usuń zaznaczone z bazy</button>
+          <span class="muted small">Wypisani i zablokowani zostają, żeby nikt nie dodał ich ponownie.</span>
+        </div>
+      )}
     </details>
     <p class="p-alert" id="msg" hidden></p>
     <p class="muted small">Listę wybierasz potem w wysyłce, w kroku „Odbiorcy”. Kontakty prywatne, do usunięcia i wypisani są pomijani przy wysyłce automatycznie, a mieszkańcy i nieprzypisani, gdy nie ma ich zgody.</p>
@@ -185,6 +230,9 @@ const COLUMNS = [
       <span class="muted small">
         {data.total} {hasFilter ? 'w filtrze' : 'kontaktów'}{currentList ? ` · lista „${currentList.name}”` : ''}{sort ? ` · sortowanie: ${sort}${desc ? ' malejąco' : ' rosnąco'}` : ''}
       </span>
+      {isAdmin && data.total > 0 && (
+        <button type="button" class="p-btn ghost sm" id="eksport" style="margin-left:auto">Pobierz CSV</button>
+      )}
       <details class="col-menu">
         <summary class="p-btn ghost sm">Kolumny</summary>
         <div class="col-menu-list">
@@ -241,7 +289,7 @@ const COLUMNS = [
         </thead>
         <tbody>
           {data.rows.map((c) => (
-            <tr data-id={c.id} data-email={c.email} data-name={c.name ?? ''} data-company={c.company ?? ''} data-category={c.category}>
+            <tr data-id={c.id} data-email={c.email} data-name={c.name ?? ''} data-company={c.company ?? ''} data-phone={c.phone ?? ''} data-category={c.category}>
               <td><input type="checkbox" class="pick" value={c.id} /></td>
               <td class="c-kontakt" data-col="kontakt">
                 <a class="p-link" href={`/panel/kontakty/${c.id}/`}><b class="v-name">{c.name || '–'}</b></a><br />
@@ -254,7 +302,7 @@ const COLUMNS = [
               </td>
               <td class="small" data-col="zrodlo"><a class="p-link quiet" href={hrefWith({ zrodlo: c.source })}>{SOURCE_LABELS[c.source]}</a></td>
               <td class="small muted" data-col="etykiety">{c.tags.map((t, i) => <>{i > 0 && ', '}<a class="p-link quiet" href={hrefWith({ etykieta: t })}>{t}</a></>)}</td>
-              <td class="small" data-col="telefon">{c.phone ?? ''}</td>
+              <td class="small" data-col="telefon"><span class="v-phone">{c.phone ?? ''}</span></td>
               <td class="small" data-col="miasto">{c.city ?? ''}</td>
               <td class="small" data-col="dodano">{c.created_at.slice(0, 10)}</td>
               <td class="c-akcje">
@@ -315,6 +363,43 @@ const COLUMNS = [
     }
   };
   const post = (url: string, body: Body) => send(url, 'POST', body);
+
+  // ---------- Nowy kontakt ----------
+  const addCard = document.getElementById('add-card') as HTMLElement;
+  const addForm = document.getElementById('add-form') as HTMLFormElement;
+  const addOpen = document.getElementById('add-open') as HTMLButtonElement;
+  const addMsg = document.getElementById('add-msg') as HTMLElement;
+  let added = false;
+  const toggleAdd = (open: boolean) => {
+    addCard.hidden = !open;
+    addOpen.setAttribute('aria-expanded', String(open));
+    if (open) (addForm.elements.namedItem('email') as HTMLInputElement).focus();
+    // Po dodaniu kontaktów tabela i liczniki są nieaktualne.
+    else if (added) location.reload();
+  };
+  addOpen.addEventListener('click', () => toggleAdd(Boolean(addCard.hidden)));
+  document.getElementById('add-close')?.addEventListener('click', () => toggleAdd(false));
+  addForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = addForm.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    const body: Body = Object.fromEntries(new FormData(addForm));
+    btn.disabled = true;
+    const { ok, out } = await post('/api/panel/kontakty', body);
+    btn.disabled = false;
+    const id = ok ? out.contact?.id : out.id;
+    addMsg.textContent = ok ? `Dodano ${out.contact?.email}. Możesz wpisać następny.` : out.error ?? 'Nie udało się dodać kontaktu.';
+    if (id) addMsg.insertAdjacentHTML('beforeend', ` <a class="p-link" href="/panel/kontakty/${esc(String(id))}/">Otwórz kontakt</a>`);
+    addMsg.className = `p-alert ${ok ? 'ok' : 'err'}`;
+    addMsg.hidden = false;
+    if (!ok) return;
+    added = true;
+    // Kategoria zostaje, bo kolejne kontakty są zwykle z tej samej.
+    const cat = addForm.elements.namedItem('category') as HTMLSelectElement;
+    const keep = cat.value;
+    addForm.reset();
+    cat.value = keep;
+    (addForm.elements.namedItem('email') as HTMLInputElement).focus();
+  });
 
   // ---------- Zaznaczanie ----------
   // Po „zaznacz wszystkie” zaznaczenie to cały filtr; ręczna zmiana zamienia je na to, co widać na stronie.
@@ -409,14 +494,53 @@ const COLUMNS = [
         if (!confirm(`Usunąć ${count()} kontaktów z listy „${bulk.dataset.listName}”? Kontakty zostają w bazie.`)) return;
         url = '/api/panel/kontakty/listy';
         body = { ...body, action: 'usun_z', listId: bulk.dataset.listId };
+      } else if (act === 'napisz') {
+        sessionStorage.setItem('panel-wysylka-odbiorcy', JSON.stringify({ cel: body, n: count() }));
+        location.href = '/panel/wysylki/nowa/?zaznaczone=1';
+        return;
+      } else if (act === 'etykieta-dodaj' || act === 'etykieta-usun') {
+        const tag = (document.getElementById('bulk-tag') as HTMLInputElement).value.trim();
+        if (!tag) return say('Wpisz etykietę.', false);
+        url = '/api/panel/kontakty/etykiety';
+        body = { ...body, [act === 'etykieta-dodaj' ? 'dodaj' : 'usun']: tag };
+      } else if (act === 'usun') {
+        const n = count();
+        if (prompt(`Usuniesz z bazy na stałe ${n} kontaktów (wypisani i zablokowani zostaną). Tego nie da się cofnąć.\n\nWpisz liczbę ${n}, żeby potwierdzić:`)?.trim() !== String(n)) return;
+        url = '/api/panel/kontakty/usun';
+        body = { ...body, potwierdzenie: true, wszystkie: true };
       } else return;
       btn.disabled = true;
       const { ok, out } = await post(url, body);
       btn.disabled = false;
       if (!ok) return say(out.error ?? 'Nie udało się zapisać.', false);
-      say(`Gotowe. Zmieniono: ${out.changed ?? 0}. Odświeżam.`, true);
+      say(`Gotowe. ${act === 'usun' ? 'Usunięto' : 'Zmieniono'}: ${out.deleted ?? out.changed ?? 0}. Odświeżam.`, true);
       setTimeout(() => location.reload(), 900);
     });
+  });
+
+  // Zaznaczone, a gdy nic nie zaznaczono, wszystko z bieżącego filtra (bez filtra: cała baza).
+  document.getElementById('eksport')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    btn.disabled = true;
+    try {
+      const res = await fetch('/api/panel/kontakty/eksport', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(count() > 0 ? target() : { filter }),
+      });
+      if (!res.ok) say(((await res.json().catch(() => ({}))) as Out).error ?? 'Nie udało się pobrać pliku.', false);
+      else {
+        const url = URL.createObjectURL(await res.blob());
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `kontakty-mas-${new Date().toISOString().slice(0, 10)}.csv`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      }
+    } catch {
+      say('Brak połączenia z serwerem. Spróbuj ponownie.', false);
+    }
+    btn.disabled = false;
   });
 
   // ---------- Nagłówek tabeli: filtry, kolumny ----------
@@ -438,7 +562,8 @@ const COLUMNS = [
     k.innerHTML = `
       <input class="p-input sm" data-f="name" placeholder="imię i nazwisko" value="${esc(tr.dataset.name || '')}" />
       <input class="p-input sm" data-f="email" type="email" placeholder="e-mail" value="${esc(tr.dataset.email || '')}" />
-      <input class="p-input sm" data-f="company" placeholder="firma" value="${esc(tr.dataset.company || '')}" />`;
+      <input class="p-input sm" data-f="company" placeholder="firma" value="${esc(tr.dataset.company || '')}" />
+      <input class="p-input sm" data-f="phone" type="tel" placeholder="telefon" value="${esc(tr.dataset.phone || '')}" />`;
     kat.innerHTML = `<select class="p-select sm" data-f="category">${cats
       .map((c) => `<option value="${c.value}"${c.value === tr.dataset.category ? ' selected' : ''}>${esc(c.label)}</option>`)
       .join('')}</select>`;
@@ -463,6 +588,7 @@ const COLUMNS = [
     const name = val('name');
     const email = val('email').toLowerCase();
     const company = val('company');
+    const phone = val('phone');
     const category = val('category');
     if (!email) {
       rowMsg.textContent = ' Podaj e-mail.';
@@ -472,6 +598,7 @@ const COLUMNS = [
     const patch: Body = {};
     if (name !== (tr.dataset.name || '')) patch.name = name;
     if (company !== (tr.dataset.company || '')) patch.company = company;
+    if (phone !== (tr.dataset.phone || '')) patch.phone = phone;
     if (email !== tr.dataset.email) patch.email = email;
     if (Object.keys(patch).length) {
       const r = await send(`/api/panel/kontakty/${id}`, 'PATCH', patch);
@@ -483,6 +610,8 @@ const COLUMNS = [
       tr.dataset.name = name;
       tr.dataset.email = email;
       tr.dataset.company = company;
+      tr.dataset.phone = phone;
+      (tr.querySelector('.v-phone') as HTMLElement).textContent = phone;
     }
     const catChanged = category !== tr.dataset.category;
     if (catChanged) {

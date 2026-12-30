@@ -1,8 +1,8 @@
 // Baza kontaktów: odczyt z filtrami, zmiany ręczne (z adresem e-mail), kategorie, usuwanie, listy, import i upsert z formularza.
 // Zapytania przez q()/one() z src/lib/panel/db.ts. Zmiany zbiorcze to jedno zapytanie z = any($1::uuid[]).
 
-import { one, q } from '../panel/db';
-import { clampText } from '../wspolne/normalize';
+import { one, q, withTx } from '../panel/db';
+import { clampText, normalizeEmail } from '../wspolne/normalize';
 import { importCategory, isOwnDomain, proposeCategory } from './categorize';
 import {
   CONTACT_CATEGORIES,
@@ -212,6 +212,72 @@ export class ContactEditError extends Error {
   }
 }
 
+export interface NewContact extends ContactPatch {
+  category?: unknown;
+  /** Skąd jest zgoda na wiadomości. Puste = bez zgody. */
+  consentSource?: unknown;
+}
+
+/**
+ * Ręczne dodanie jednego kontaktu. Kategorię wybiera człowiek, więc od razu jest zatwierdzona
+ * (poza „nieprzypisany”, który zostaje do weryfikacji). Istniejącego adresu nie zmienia: zwraca jego id w `existingId`.
+ */
+export async function createKontakt(
+  data: NewContact,
+  actorId: string,
+): Promise<{ contact: Contact } | { existingId: string }> {
+  const email = normalizeEmail(data.email);
+  if (!email) throw new ContactEditError('Podaj prawidłowy adres e-mail.');
+  if (!isContactCategory(data.category)) throw new ContactEditError('Wybierz kategorię.');
+  const consentSource = clampText(data.consentSource, 200);
+  const company = clampText(data.company, 200);
+  const tags = normalizeTags(data.tags);
+  // Usunięty kontakt zostawia ślad tylko w rejestrze zgód. Kto się wypisał, wraca wyłącznie z nową zgodą.
+  if (!consentSource) {
+    const left = await one<{ event: string }>(
+      `select event from consent_log l where lower(l.email) = $1 and event in ('wypis', 'skarga')
+          and not exists (select 1 from contacts c where c.email = $1) limit 1`,
+      [email],
+    );
+    if (left) throw new ContactEditError('Ta osoba wcześniej się wypisała z wiadomości. Może ją dodać administrator, wpisując nową zgodę.', 409);
+  }
+  // Kontakt, zgoda i wpis w rejestrze zgód w jednym zapytaniu, żeby nie powstała zgoda bez śladu.
+  const contact = await one<Contact>(
+    `with n as (
+       insert into contacts (email, name, company, phone, position, city, notes, tags, source, category, category_auto,
+                             verified_at, verified_by, consent_marketing, consent_at, consent_source)
+       values ($1, $2, $3, $4, $5, $6, $7, $8::text[], 'reczne', $9::text, $10,
+               case when $9::text = 'nieprzypisany' then null else now() end,
+               case when $9::text = 'nieprzypisany' then null else $11::uuid end,
+               $12::text is not null, case when $12::text is not null then now() end, $12::text)
+       on conflict (email) do nothing
+       returning ${COLS}
+     ), l as (
+       insert into consent_log (email, contact_id, event, source, actor_id, detail)
+       select email, id, 'reczne_wlaczenie', $12::text, $11::uuid, 'ręczne dodanie kontaktu' from n where consent_marketing
+     )
+     select * from n`,
+    [
+      email,
+      clampText(data.name, 200),
+      company,
+      clampText(data.phone, 40),
+      clampText(data.position, 200),
+      clampText(data.city, 120),
+      clampText(data.notes, 5000),
+      tags,
+      data.category,
+      proposeCategory({ email, company, labels: tags }),
+      actorId,
+      consentSource,
+    ],
+  );
+  if (contact) return { contact };
+  const existing = await one<{ id: string }>(`select id from contacts where email = $1`, [email]);
+  if (!existing) throw new ContactEditError('Nie udało się dodać kontaktu. Spróbuj ponownie.', 409);
+  return { existingId: existing.id };
+}
+
 /** Edycja danych kontaktu, także adresu e-mail (kategorie mają osobną funkcję). */
 export async function updateKontakt(id: string, patch: ContactPatch): Promise<Contact | null> {
   const sets: string[] = [];
@@ -303,6 +369,87 @@ export async function deleteContactsPermanently(ids: string[]): Promise<number> 
     [ids],
   );
   return rows.length;
+}
+
+/** Trwałe usunięcie zaznaczonych bez względu na kategorię. Wypisani i zablokowani zostają (zob. deleteContact). */
+export async function deleteSelected(ids: string[]): Promise<number> {
+  const rows = await q<{ id: string }>(
+    `delete from contacts where id = any($1::uuid[]) and unsubscribed_at is null and suppressed_reason is null returning id`,
+    [ids],
+  );
+  return rows.length;
+}
+
+/** Dodaje i usuwa etykiety w wielu kontaktach. Zwraca liczbę kontaktów, w których coś się zmieniło. */
+export async function changeTags(ids: string[], add: string[], remove: string[]): Promise<number> {
+  const rows = await q<{ id: string }>(
+    `update contacts c set tags = n.tags, updated_at = now()
+       from (select k.id, array(
+               select t from (
+                 select t, min(o) as o from unnest(k.tags || $2::text[]) with ordinality as u(t, o)
+                  where not (t = any($3::text[])) group by t
+               ) d order by o) as tags
+               from contacts k where k.id = any($1::uuid[])) n
+      where c.id = n.id and c.tags is distinct from n.tags returning c.id`,
+    [ids, add, remove],
+  );
+  return rows.length;
+}
+
+/** Kontakty do eksportu (bez limitu strony). */
+export async function exportContacts(target: { ids: string[] } | { filter: ContactFilter }): Promise<Contact[]> {
+  if ('ids' in target) {
+    return q<Contact>(`select ${COLS_C} from contacts c where c.id = any($1::uuid[]) order by c.category, c.email`, [target.ids]);
+  }
+  const { where, params } = buildContactFilter(target.filter);
+  return q<Contact>(`select ${COLS_C} from contacts c ${where} order by c.category, c.email`, params);
+}
+
+export type ConsentAction = 'zgoda' | 'cofnij_zgode' | 'wypisz' | 'odblokuj';
+
+/**
+ * Ręczna zmiana zgody i blokady. Każda zmiana ma wpis w rejestrze zgód.
+ * Wypisu i skargi nie da się cofnąć: to decyzja odbiorcy. Odblokować można tylko adres po odbiciu.
+ */
+export async function changeConsent(id: string, action: ConsentAction, source: string | null, actorId: string): Promise<void> {
+  await withTx(async (tx) => {
+    const c = (await tx.query(
+      `select email, consent_marketing, unsubscribed_at, suppressed_reason from contacts where id = $1 for update`,
+      [id],
+    )).rows[0] as Pick<Contact, 'email' | 'consent_marketing' | 'unsubscribed_at' | 'suppressed_reason'> | undefined;
+    if (!c) throw new ContactEditError('Nie znaleziono kontaktu.', 404);
+    const log = (event: string, src: string, detail: string) =>
+      tx.query(
+        `insert into consent_log (email, contact_id, event, source, actor_id, detail) values ($1, $2, $3, $4, $5, $6)`,
+        [c.email, id, event, src, actorId, detail],
+      );
+    if (action === 'zgoda') {
+      if (!source) throw new ContactEditError('Wpisz, skąd jest zgoda.');
+      if (c.unsubscribed_at || c.suppressed_reason) throw new ContactEditError('Adres jest wypisany albo zablokowany. Zgody nie można wpisać.', 409);
+      await tx.query(
+        `update contacts set consent_marketing = true, consent_at = now(), consent_source = $2, updated_at = now() where id = $1`,
+        [id, source],
+      );
+      await log('reczne_wlaczenie', source, 'zgoda wpisana w panelu');
+    } else if (action === 'cofnij_zgode') {
+      if (!c.consent_marketing) throw new ContactEditError('Ten kontakt nie ma zgody.', 409);
+      await tx.query(`update contacts set consent_marketing = false, updated_at = now() where id = $1`, [id]);
+      await log('reczne_wylaczenie', 'panel', 'zgoda cofnięta w panelu');
+    } else if (action === 'wypisz') {
+      if (c.unsubscribed_at) throw new ContactEditError('Ten adres jest już wypisany.', 409);
+      await tx.query(
+        `update contacts set unsubscribed_at = now(), consent_marketing = false, updated_at = now() where id = $1`,
+        [id],
+      );
+      await log('wypis', 'panel', 'wypisany ręcznie, na prośbę odbiorcy');
+    } else {
+      if (c.unsubscribed_at || c.suppressed_reason !== 'odbicie') {
+        throw new ContactEditError('Odblokować można tylko adres zablokowany po odbiciu.', 409);
+      }
+      await tx.query(`update contacts set suppressed_reason = null, suppressed_at = null, updated_at = now() where id = $1`, [id]);
+      await log('reczne_wlaczenie', 'panel', 'odblokowany po odbiciu');
+    }
+  });
 }
 
 // ---------- Listy ----------

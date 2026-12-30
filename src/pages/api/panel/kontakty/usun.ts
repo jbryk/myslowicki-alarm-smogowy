@@ -1,9 +1,10 @@
 import type { APIRoute } from 'astro';
 import { json, panelApi } from '../../../../lib/panel/auth';
-import { deleteContactsPermanently, resolveTargets } from '../../../../lib/kontakty/store';
+import { deleteContactsPermanently, deleteSelected, resolveTargets } from '../../../../lib/kontakty/store';
 
-// Trwałe usunięcie kontaktów w kategorii „do_usuniecia” (tylko administrator, po potwierdzeniu w UI).
-// Body: { ids?: string[], filter?: ContactFilter, potwierdzenie: true }
+// Trwałe usunięcie kontaktów (tylko administrator, po potwierdzeniu w UI). Domyślnie tylko kategoria „do_usuniecia”.
+// Body: { ids?: string[], filter?: ContactFilter, potwierdzenie: true, wszystkie?: true }
+// wszystkie = zaznaczone z każdej kategorii, ale bez wypisanych i zablokowanych (ich blokada musi zostać).
 export const prerender = false;
 
 export const POST: APIRoute = async (ctx) => {
@@ -16,6 +17,6 @@ export const POST: APIRoute = async (ctx) => {
 
   const target = await resolveTargets(p);
   if ('error' in target) return json({ error: target.error }, 400);
-  const deleted = await deleteContactsPermanently(target.ids);
+  const deleted = p.wszystkie === true ? await deleteSelected(target.ids) : await deleteContactsPermanently(target.ids);
   return json({ ok: true, deleted, pominiete: target.ids.length - deleted });
 };

@@ -1,0 +1,49 @@
+---
+import { sanitizeHtml } from '../../lib/wysylki/sanitize';
+
+// Edytor treści wysyłki. Logika: src/scripts/panel-editor.ts → initEditor(id).
+interface Props {
+  id: string;
+  html?: string;
+}
+const { id, html = '' } = Astro.props;
+const clean = sanitizeHtml(html);
+const BUTTONS = [
+  { cmd: 'bold', label: 'Pogrubienie' },
+  { cmd: 'italic', label: 'Kursywa' },
+  { cmd: 'h2', label: 'Nagłówek' },
+  { cmd: 'p', label: 'Zwykły tekst' },
+  { cmd: 'insertUnorderedList', label: 'Lista' },
+  { cmd: 'insertOrderedList', label: 'Lista 1, 2, 3' },
+  { cmd: 'link', label: 'Link' },
+  { cmd: 'img', label: 'Zdjęcie' },
+  { cmd: 'imie', label: '+ imię' },
+  { cmd: 'firma', label: '+ firma' },
+  { cmd: 'undo', label: 'Cofnij' },
+];
+---
+
+<div class="edytor" id={id}>
+  <div class="ed-bar" role="toolbar" aria-label="Formatowanie treści">
+    {BUTTONS.map((b) => <button type="button" class="p-btn ghost sm" data-cmd={b.cmd}>{b.label}</button>)}
+    <button type="button" class="p-btn ghost sm ed-html" data-cmd="html">HTML</button>
+  </div>
+  <div class="ed-area" data-ed="tekst" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Treść wiadomości" set:html={clean} />
+  <textarea class="p-textarea ed-src" data-ed="zrodlo" name="body_html" rows="14" aria-label="Treść wiadomości w HTML" hidden>{clean}</textarea>
+  <p class="p-help">„+ imię” wstawia imię odbiorcy, a gdy go nie znamy, tekst po kresce. Nazwa MAS w nagłówku, stopka i link wypisu dodają się same.</p>
+</div>
+
+<style is:global>
+  .edytor { margin-bottom: 1rem; }
+  .ed-bar { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-bottom: 0.5rem; }
+  .ed-html { margin-left: auto; }
+  .ed-area { min-height: 260px; max-height: 60vh; overflow-y: auto; border: 1px solid #cfd9e2; border-radius: 8px; padding: 0.9rem 1rem; background: #fff; font: 15px/1.6 Arial, Helvetica, sans-serif; }
+  .ed-area:focus { outline: 2px solid #0f75bc; outline-offset: 1px; }
+  .ed-area p { margin: 0 0 1em; }
+  .ed-area h2 { font-size: 1.35rem; margin: 0 0 0.6em; }
+  .ed-area h3 { font-size: 1.1rem; margin: 0 0 0.6em; }
+  .ed-area ul, .ed-area ol { margin: 0 0 1em; padding-left: 1.5rem; list-style: revert; }
+  .ed-area a { color: #0f75bc; text-decoration: underline; }
+  .ed-area img { max-width: 100%; height: auto; }
+  .ed-src { font-family: ui-monospace, Consolas, monospace; font-size: 0.85rem; }
+</style>

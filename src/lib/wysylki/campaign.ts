@@ -144,6 +144,68 @@ export async function createCampaign(data: Partial<CampaignInput>, actorId: stri
   return row.id;
 }
 
+/** Kopia wysyłki jako nowy szkic: treść i ustawienia, a na życzenie także zaznaczeni odbiorcy. */
+export async function duplicateCampaign(id: string, withRecipients: boolean, actorId: string): Promise<string> {
+  const row = await one<{ id: string }>(
+    `with n as (
+       insert into campaigns (name, subject, body_html, reply_to, daily_limit, created_by)
+       select left('Kopia: ' || name, 200), subject, body_html, reply_to, daily_limit, $2::uuid from campaigns where id = $1
+       returning id
+     ), s as (
+       insert into campaign_selection (campaign_id, contact_id)
+       select n.id, x.contact_id from n cross join campaign_selection x where x.campaign_id = $1 and $3::boolean
+     )
+     select id from n`,
+    [id, actorId, withRecipients],
+  );
+  if (!row) throw new WysylkiError('Nie znaleziono wysyłki.', 404);
+  return row.id;
+}
+
+/** Anulowanie: reszta adresów nie dostanie wiadomości. Trwającą wysyłkę trzeba najpierw wstrzymać. */
+export async function cancelCampaign(id: string): Promise<void> {
+  const row = await one<{ id: string }>(
+    `with c as (
+       update campaigns set status = 'anulowana', stop_reason = 'anulowana ręcznie', finished_at = now(), updated_at = now()
+        where id = $1 and status in ('potwierdzona', 'wstrzymana') and (lock_until is null or lock_until < now()) returning id
+     ), b as (
+       update campaign_batches b set status = 'blad', last_error = 'wysyłka anulowana', updated_at = now()
+         from c where b.campaign_id = c.id and b.status = 'zlecona'
+     ), r as (
+       update campaign_recipients r
+          set status = case r.status when 'czeka' then 'pominiety' else 'blad' end,
+              error_kind = case r.status when 'czeka' then r.error_kind else 'techniczny' end,
+              error = case r.status when 'czeka' then 'wysyłka anulowana' else 'wynik nieznany: przerwane połączenie z Resend, potem anulowanie' end
+         from c where r.campaign_id = c.id and r.status in ('czeka', 'w_trakcie')
+     )
+     select id from c`,
+    [id],
+  );
+  if (!row) throw new WysylkiError('Nie można anulować. Najpierw wstrzymaj wysyłkę i poczekaj, aż skończy się bieżąca porcja.', 409);
+}
+
+export interface RecipientResult {
+  email: string;
+  name: string | null;
+  contact_id: string | null;
+  status: 'czeka' | 'w_trakcie' | 'wyslany' | 'blad' | 'pominiety';
+  error_kind: string | null;
+  error: string | null;
+  sent_at: string | null;
+}
+
+/** Wynik dla każdego adresu, błędy na początku. */
+export async function campaignResults(id: string, limit = 1000): Promise<RecipientResult[]> {
+  return q<RecipientResult>(
+    `select r.email, c.name, r.contact_id, r.status, r.error_kind, r.error, r.sent_at
+       from campaign_recipients r left join contacts c on c.id = r.contact_id
+      where r.campaign_id = $1
+      order by case r.status when 'blad' then 0 when 'pominiety' then 1 when 'w_trakcie' then 2 when 'czeka' then 3 else 4 end, r.email
+      limit ${intParam(limit, 1000, 1, 5000)}`,
+    [id],
+  );
+}
+
 /** Edycja tylko w szkicu. */
 export async function updateCampaign(id: string, p: Record<string, unknown>): Promise<void> {
   const cur = await getCampaign(id);

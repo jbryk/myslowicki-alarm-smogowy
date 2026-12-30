@@ -45,6 +45,7 @@ const { value: lists, missing } = await withTables<ContactListRow[]>(() => listL
                 <td class="small">{l.created_at.slice(0, 10)}</td>
                 <td class="p-row">
                   <a class="p-link" href={`/panel/kontakty/?lista=${l.id}`}>Pokaż kontakty</a>
+                  {isAdmin && l.members > 0 && <a class="p-link" href={`/panel/wysylki/nowa/?lista=${l.id}`}>Napisz do listy</a>}
                   {isAdmin && <button class="p-btn ghost sm" type="button" data-rename>Zmień nazwę</button>}
                   {isAdmin && <button class="p-btn danger sm" type="button" data-delete>Usuń listę</button>}
                 </td>

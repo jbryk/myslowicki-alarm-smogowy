@@ -6,8 +6,10 @@ import { q, type User } from '../../lib/panel/db';
 export const prerender = false;
 const user = await getUser(Astro.cookies);
 if (!user) return Astro.redirect('/admin/');
-const users = await q<User & { has_password: boolean }>(
-  `select u.id, u.email, u.name, u.title, u.phone, u.role, u.active, (u.password_hash is not null) as has_password
+const users = await q<User & { has_password: boolean; last_login: string | null; sessions: number }>(
+  `select u.id, u.email, u.name, u.title, u.phone, u.role, u.active, (u.password_hash is not null) as has_password,
+          (select max(s.created_at) from sessions s where s.user_id = u.id and s.expires_at > now()) as last_login,
+          (select count(*)::int from sessions s where s.user_id = u.id and s.expires_at > now()) as sessions
      from users u order by u.active desc, u.name`,
 );
 const isAdmin = user.role === 'admin';
@@ -16,6 +18,12 @@ const isAdmin = user.role === 'admin';
 <PanelLayout title="Zespół" user={user} active="zespol">
   <h1 class="p-h1">Zespół</h1>
   <p class="p-sub">Osoby z dostępem do panelu. Logują się hasłem, a potem kodem z e-maila.</p>
+
+  <section class="p-card">
+    <h2 class="h2">Kto co może</h2>
+    <p class="small"><b>Członek</b> odpowiada na zapytania, dodaje i poprawia kontakty, listy i etykiety, edytuje aktualności i oś czasu na stronie.</p>
+    <p class="small"><b>Administrator</b> może to samo, a do tego wysyła wiadomości, importuje, pobiera i usuwa kontakty, wpisuje zgody, zarządza osobami i bazą danych.</p>
+  </section>
 
   {
     !isAdmin && (
@@ -50,7 +58,7 @@ const isAdmin = user.role === 'admin';
                 <span class="who">
                   <input class="p-input" name="name" value={u.name} placeholder="Imię i nazwisko" aria-label="Imię i nazwisko" />
                   <input class="p-input email" type="email" name="email" value={u.email} aria-label="E-mail" required />
-                  <span class="muted small">hasło: {u.has_password ? 'ustawione' : 'brak'}</span>
+                  <span class="muted small">hasło: {u.has_password ? 'ustawione' : 'brak'} · {u.last_login ? `ostatnie logowanie ${u.last_login.slice(0, 10)}` : 'teraz niezalogowany(-a)'}</span>
                 </span>
                 <input class="p-input" name="title" value={u.title} placeholder="Stanowisko" aria-label="Stanowisko" />
                 <input class="p-input" name="phone" value={u.phone} placeholder="Telefon" aria-label="Telefon" />
@@ -70,6 +78,9 @@ const isAdmin = user.role === 'admin';
                 <span class="btns">
                   <button class="p-btn sm" type="submit">Zapisz</button>
                   <button class="p-btn ghost sm reset" type="button" title="Wyślij e-mail z linkiem do ustawienia hasła">Link do hasła</button>
+                  {!self && u.sessions > 0 && (
+                    <button class="p-btn ghost sm logout" type="button" title="Zakończ wszystkie sesje tej osoby">Wyloguj</button>
+                  )}
                   {!self && (
                     <button class="p-btn danger sm del" type="button" title="Usuń osobę z panelu">
                       Usuń
@@ -127,8 +138,12 @@ const isAdmin = user.role === 'admin';
 
 <script>
   const post = async (body: Record<string, unknown>) => {
-    const res = await fetch('/api/panel/team', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    return { ok: res.ok, out: await res.json().catch(() => ({})) };
+    try {
+      const res = await fetch('/api/panel/team', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      return { ok: res.ok, out: await res.json().catch(() => ({})) };
+    } catch {
+      return { ok: false, out: { error: 'Brak połączenia z serwerem. Spróbuj ponownie.' } };
+    }
   };
   document.querySelectorAll<HTMLFormElement>('.user-form').forEach((form) => {
     const msg = form.querySelector('.msg')!;
@@ -141,13 +156,22 @@ const isAdmin = user.role === 'admin';
       msg.textContent = 'Zapisuję…';
       const { ok, out } = await post(body);
       msg.textContent = ok ? 'Zapisano' : (out.error ?? 'Błąd');
-      if (ok && !form.dataset.id) location.reload();
+      if (ok && !form.dataset.id) {
+        // Osoba jest dodana, ale bez linku nie ustawi hasła, więc trzeba o tym powiedzieć.
+        if (out.linkSent === false) alert('Osoba dodana, ale link do hasła nie wyszedł. Kliknij przy niej „Link do hasła”.');
+        location.reload();
+      }
       if (ok) setTimeout(() => (msg.textContent = ''), 2500);
     });
     form.querySelector('.reset')?.addEventListener('click', async () => {
       msg.textContent = 'Wysyłam…';
       const { ok, out } = await post({ id: form.dataset.id, action: 'reset' });
       msg.textContent = !ok ? (out.error ?? 'Błąd') : out.sent ? 'Link wysłany' : 'Nie wysłano (limit linków lub osoba wyłączona)';
+    });
+    form.querySelector('.logout')?.addEventListener('click', async (e) => {
+      const { ok, out } = await post({ id: form.dataset.id, action: 'wyloguj' });
+      msg.textContent = ok ? 'Wylogowano ze wszystkich urządzeń' : (out.error ?? 'Błąd');
+      if (ok) (e.target as HTMLElement).remove();
     });
     form.querySelector('.del')?.addEventListener('click', async () => {
       if (!confirm(`Usunąć „${form.dataset.name}” z panelu?\n\nJeśli ktoś tylko odchodzi na chwilę, wystarczy odznaczyć „aktywny”.`)) return;
@@ -172,7 +196,7 @@ const isAdmin = user.role === 'admin';
   .row-head,
   .row-form {
     display: grid;
-    grid-template-columns: minmax(220px, 1.4fr) minmax(140px, 1fr) 150px 150px auto;
+    grid-template-columns: minmax(220px, 1.4fr) minmax(130px, 1fr) 140px 140px 215px;
     gap: 0.5rem;
     align-items: start;
   }
