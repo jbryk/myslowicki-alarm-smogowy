@@ -31,6 +31,8 @@ const fmt = (d: Date) => d.toLocaleDateString('pl-PL', { day: 'numeric', month: 
   .back { display: inline-block; margin-bottom: 1rem; color: var(--text-muted); font-size: 0.9rem; }
   .art-head { display: flex; gap: 1rem; align-items: center; margin-bottom: 1.4rem; }
   .art-thumb { width: 76px; height: 76px; flex: none; border-radius: 14px; object-fit: cover; background: var(--bg-blue-soft); }
-  .art-head h1 { margin: 0.2rem 0 0; }
+  .art-head > div { min-width: 0; }
+  .art-head h1 { margin: 0.2rem 0 0; overflow-wrap: break-word; }
+  @media (max-width: 560px) { .art-thumb { display: none; } }
   .prose :global(blockquote) { border-left: 3px solid var(--border); margin: 1.2rem 0; padding: 0.4rem 1rem; color: var(--text-muted); font-style: italic; }
 </style>

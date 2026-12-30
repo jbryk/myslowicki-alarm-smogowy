@@ -29,11 +29,11 @@ const fmt = (d: Date) => d.toLocaleDateString('pl-PL', { day: 'numeric', month: 
 </Base>
 
 <style>
-  .news { padding: 1rem 1.1rem; display: flex; gap: 1rem; align-items: flex-start; }
+  .news { min-width: 0; padding: 1rem 1.1rem; display: flex; gap: 1rem; align-items: flex-start; }
   .news-img { width: 88px; height: 88px; flex: none; border-radius: 12px; object-fit: cover; background: var(--bg-blue-soft); }
   .news-txt { min-width: 0; }
   .news time { font-size: 0.82rem; color: var(--text-muted); }
-  .news h3 { margin: 0.15rem 0 0.3rem; }
+  .news h3 { margin: 0.15rem 0 0.3rem; overflow-wrap: break-word; hyphens: auto; }
   .news p { color: var(--text-muted); margin: 0 0 0.4rem; }
   .news .more { color: var(--blue); font-weight: 600; font-size: 0.9rem; }
   .news:hover { text-decoration: none; border-color: var(--blue); }
