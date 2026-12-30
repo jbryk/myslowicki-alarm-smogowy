@@ -10,11 +10,12 @@ import Base from '../layouts/Base.astro';
 
       <div class="kontakt-grid">
         <form class="card form" id="kontakt-form">
-          <label>Imię<input type="text" name="imie" required autocomplete="name" /></label>
+          <label>Imię<input type="text" name="imie" required maxlength="100" autocomplete="name" /></label>
           <label>E-mail<input type="email" name="email" required autocomplete="email" /></label>
-          <label>Wiadomość<textarea name="tresc" rows="6" required></textarea></label>
+          <label>Wiadomość<textarea name="tresc" rows="6" required maxlength="5000"></textarea></label>
+          <label class="pulapka" aria-hidden="true">Strona www<input type="text" name="strona_www" tabindex="-1" autocomplete="off" /></label>
           <button class="btn btn--primary" type="submit">Wyślij wiadomość</button>
-          <p class="form-note">Przycisk otworzy Twój program pocztowy z gotową wiadomością do nas.</p>
+          <p class="form-note" id="kontakt-status" role="status" aria-live="polite">Imię i adres e-mail wykorzystamy tylko po to, żeby Ci odpowiedzieć.</p>
         </form>
 
         <aside class="card kontakt-info">
@@ -38,21 +39,48 @@ import Base from '../layouts/Base.astro';
   .form input:focus, .form textarea:focus { outline: 2px solid var(--blue); border-color: var(--blue); }
   .form button { align-self: flex-start; }
   .form-note { font-size: 0.82rem; color: var(--text-muted); margin: 0; }
+  .form .pulapka { position: absolute; left: -9999px; }
+  .form-note.ok { color: var(--green-dark, #2e7d32); font-weight: 600; font-size: 0.95rem; }
+  .form-note.blad { color: #b3261e; font-weight: 600; font-size: 0.95rem; }
   .kontakt-info h3 { margin: 0 0 0.3rem; }
   .kontakt-info h3 + p { margin-top: 0; }
   .kontakt-info { align-self: start; }
 </style>
 
 <script>
+  const ADRES = 'kontakt@myslowicki-alarm-smogowy.pl';
   const form = document.getElementById('kontakt-form') as HTMLFormElement | null;
-  form?.addEventListener('submit', (e) => {
+  const status = document.getElementById('kontakt-status');
+  const btn = form?.querySelector('button');
+  const pokaz = (txt: string, klasa: string) => {
+    if (!status) return;
+    status.textContent = txt;
+    status.className = `form-note ${klasa}`;
+  };
+
+  form?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const fd = new FormData(form);
-    const imie = String(fd.get('imie') || '');
-    const email = String(fd.get('email') || '');
-    const tresc = String(fd.get('tresc') || '');
-    const subject = encodeURIComponent(`Wiadomość ze strony — ${imie}`);
-    const body = encodeURIComponent(`${tresc}\n\n— ${imie} (${email})`);
-    window.location.href = `mailto:kontakt@myslowicki-alarm-smogowy.pl?subject=${subject}&body=${body}`;
+    if (!btn || btn.disabled) return;
+    btn.disabled = true;
+    pokaz('Wysyłam…', '');
+    try {
+      const r = await fetch('/api/kontakt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(Object.fromEntries(new FormData(form))),
+      });
+      if (r.ok) {
+        form.reset();
+        pokaz('Dziękujemy, wiadomość wysłana. Odpowiemy na podany adres e-mail.', 'ok');
+      } else if (r.status === 400) {
+        pokaz('Sprawdź, czy imię, adres e-mail i wiadomość są wpisane poprawnie.', 'blad');
+      } else {
+        throw new Error(String(r.status));
+      }
+    } catch {
+      pokaz(`Nie udało się wysłać wiadomości. Napisz do nas na ${ADRES}. Twój tekst został w formularzu, możesz go skopiować.`, 'blad');
+    } finally {
+      btn.disabled = false;
+    }
   });
 </script>
