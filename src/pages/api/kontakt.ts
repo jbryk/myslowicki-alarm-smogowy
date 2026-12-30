@@ -12,6 +12,14 @@ const json = (data: unknown, status: number) =>
     headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
   });
 
+// Inne metody niż POST: 405 z informacją o dozwolonej metodzie (jak wcześniej w programie pocztowym).
+const nieDozwolone = () =>
+  new Response(JSON.stringify({ ok: false, blad: 'metoda' }), {
+    status: 405,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', Allow: 'POST' },
+  });
+export const GET: APIRoute = nieDozwolone;
+
 export const POST: APIRoute = async ({ request }) => {
   // Tylko z naszej strony
   const host = request.headers.get('x-forwarded-host') || request.headers.get('host');

@@ -40,8 +40,9 @@ Aby pracować nad panelem lokalnie, podaj zmienne z tabeli poniżej (np. w pliku
 | `GITHUB_CONTENT_TOKEN` | tak (edycja strony) | token GitHub do zapisu aktualności i osi czasu |
 | `NADAWCA_ADRES` | zalecana | adres pocztowy MAS w stopce wysyłek (dane nadawcy w wiadomościach handlowych); bez niego stopka ma tylko nazwę i e-mail |
 | `IP_SALT` | zalecana | sól do skrótów adresów IP w limitach (bez niej wyprowadzana z `DATABASE_URL`) |
-| `UNSUB_SECRET` | zalecana | klucz podpisu linków wypisu; zmiana unieważnia wysłane linki |
+| `UNSUB_SECRET` | tak w produkcji (min. 32 znaki) | klucz podpisu linków wypisu; zmiana unieważnia wysłane linki. Bez niego w produkcji wysyłka i wypis zgłaszają błąd (nie wyprowadzamy go z `DATABASE_URL`) |
 | `LOGIN_CODE_SECRET` | zalecana | klucz do skrótów kodów logowania (bez niego wyprowadzany z `DATABASE_URL`) |
+| `CONTACT_TO` | nie | adres biura, na który idą zgłoszenia z formularza `/kontakt/` (domyślnie adres nadawcy MAS) |
 | `MARKETING_FROM` | nie | nadawca wysyłek (domyślnie „Mysłowicki Alarm Smogowy <kontakt@…>”) |
 | `MARKETING_REPLY_TO` | nie | adres odpowiedzi dla wysyłek bez własnego |
 | `MARKETING_DAILY_CAP` | nie | dzienny limit wysyłek |

@@ -9,7 +9,8 @@ export const prerender = false;
 if (await getUser(Astro.cookies)) return Astro.redirect('/panel/');
 // Token jest w adresie strony: nie wysyłamy go dalej w nagłówku Referer.
 Astro.response.headers.set('Referrer-Policy', 'no-referrer');
-const token = Astro.url.searchParams.get('t') ?? '';
+// Token z adresu albo z ciasteczka po błędzie formularza (patrz /api/panel/login, akcja setpassword).
+const token = Astro.url.searchParams.get('t') ?? Astro.cookies.get('mas_reset')?.value ?? '';
 const valid = await passwordTokenValid(token);
 const error = Astro.url.searchParams.get('blad');
 ---

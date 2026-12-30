@@ -1,4 +1,4 @@
-import { neon, types } from '@neondatabase/serverless';
+import { neon, Pool, types } from '@neondatabase/serverless';
 
 // Daty i znaczniki czasu zostawiamy jako tekst ISO (łatwe porównania, bez przesunięć strefy).
 const asText = (v: string) => v;
@@ -51,4 +51,28 @@ export function randomToken(length = 14) {
 export async function sha256(text: string) {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
   return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export interface Tx {
+  query: (text: string, params?: unknown[]) => Promise<{ rows: any[]; rowCount: number | null }>;
+}
+
+/** Transakcja na osobnym połączeniu (blokady „for update”, zmiany, które muszą iść razem). */
+export async function withTx<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
+  const url = env('DATABASE_URL_UNPOOLED') || env('DATABASE_URL');
+  if (!url) throw new Error('Brak DATABASE_URL.');
+  const pool = new Pool({ connectionString: url });
+  const client = await pool.connect();
+  try {
+    await client.query('begin');
+    const out = await fn(client as unknown as Tx);
+    await client.query('commit');
+    return out;
+  } catch (err) {
+    await client.query('rollback').catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+    await pool.end();
+  }
 }

@@ -1,6 +1,6 @@
 import type { APIRoute } from 'astro';
 import { json, panelApi } from '../../../lib/panel/auth';
-import { one, q } from '../../../lib/panel/db';
+import { one, q, withTx } from '../../../lib/panel/db';
 import { sendPasswordLink } from '../../../lib/panel/logowanie';
 
 // Zespół: administrator dodaje, edytuje (także e-mail i rolę), wyłącza i usuwa osoby; każdy edytuje swój profil.
@@ -8,8 +8,13 @@ export const prerender = false;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const activeAdmins = async (exceptId: string) =>
-  (await one<{ n: number }>(`select count(*)::int as n from users where role = 'admin' and active and id <> $1`, [exceptId]))?.n ?? 0;
+// Zmiany roli, wyłączenia i usunięcia administratora idą w transakcji z blokadą wierszy administratorów
+// (for update). Dwie równoległe zmiany nie zdejmą obu administratorów naraz.
+const zostajeInnyAdmin = async (tx: Parameters<Parameters<typeof withTx>[0]>[0], exceptId: string) => {
+  await tx.query(`select id from users where role = 'admin' and active for update`);
+  const r = await tx.query(`select count(*)::int as n from users where role = 'admin' and active and id <> $1`, [exceptId]);
+  return Number(r.rows[0]?.n ?? 0) > 0;
+};
 
 export const POST: APIRoute = async (ctx) => {
   const auth = await panelApi(ctx);
@@ -31,7 +36,7 @@ export const POST: APIRoute = async (ctx) => {
     const target = await one<{ email: string; active: boolean }>(`select email, active from users where id = $1`, [id]);
     if (!target) return json({ error: 'Nie znaleziono osoby.' }, 404);
     if (!target.active) return json({ error: 'Osoba jest wyłączona – najpierw ją włącz.' }, 400);
-    const sent = await sendPasswordLink(target.email, ctx.url.origin);
+    const sent = await sendPasswordLink(target.email);
     return json({ ok: true, sent });
   }
 
@@ -41,7 +46,12 @@ export const POST: APIRoute = async (ctx) => {
     if (isSelf) return json({ error: 'Nie możesz usunąć własnego konta.' }, 400);
     const target = await one<{ role: string; active: boolean }>(`select role, active from users where id = $1`, [id]);
     if (!target) return json({ error: 'Nie znaleziono osoby.' }, 404);
-    await q(`delete from users where id = $1`, [id]);
+    const ok = await withTx(async (tx) => {
+      if (target.role === 'admin' && target.active && !(await zostajeInnyAdmin(tx, id))) return false;
+      await tx.query(`delete from users where id = $1`, [id]);
+      return true;
+    });
+    if (!ok) return json({ error: 'W zespole musi zostać co najmniej jeden aktywny administrator.' }, 400);
     return json({ ok: true });
   }
 
@@ -57,7 +67,7 @@ export const POST: APIRoute = async (ctx) => {
       [email, s('name', 120), s('title', 120), s('phone', 40), p.role === 'admin' ? 'admin' : 'member'],
     );
     let linkSent: boolean | null = null;
-    if (p.sendPasswordLink && row?.id) linkSent = await sendPasswordLink(email, ctx.url.origin);
+    if (p.sendPasswordLink && row?.id) linkSent = await sendPasswordLink(email);
     return json({ ok: true, id: row?.id, linkSent });
   }
 
@@ -71,9 +81,13 @@ export const POST: APIRoute = async (ctx) => {
   if (isAdmin && ('role' in p || 'active' in p)) {
     const role = p.role === 'admin' ? 'admin' : 'member';
     const active = isSelf ? true : p.active !== false;
-    if ((role !== 'admin' || !active) && (await activeAdmins(id)) === 0) return json({ error: 'W zespole musi zostać co najmniej jeden aktywny administrator.' }, 400);
-    await q(`update users set role = $2, active = $3 where id = $1`, [id, role, active]);
-    if (!active) await q(`delete from sessions where user_id = $1`, [id]);
+    const ok = await withTx(async (tx) => {
+      if ((role !== 'admin' || !active) && !(await zostajeInnyAdmin(tx, id))) return false;
+      await tx.query(`update users set role = $2, active = $3 where id = $1`, [id, role, active]);
+      if (!active) await tx.query(`delete from sessions where user_id = $1`, [id]);
+      return true;
+    });
+    if (!ok) return json({ error: 'W zespole musi zostać co najmniej jeden aktywny administrator.' }, 400);
   }
   return json({ ok: true });
 };

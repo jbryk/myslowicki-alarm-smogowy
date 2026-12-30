@@ -12,6 +12,8 @@ export default defineConfig({
   build: { format: 'directory' },
   // Wbudowana ochrona Astro wyłączona: własną wersję (src/middleware.ts) wyjątki wypisu i webhooka.
   security: { checkOrigin: false },
+  // Starsze przeglądarki (np. iOS 16) znają tylko (max-width), nie składnię (width<=860px). Stąd cssTarget bez minifikacji CSS.
+  vite: { build: { cssMinify: false, cssTarget: ['chrome90', 'safari14', 'ios14', 'firefox88'] } },
   adapter: vercel(),
   integrations: [react()],
 });

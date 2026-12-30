@@ -4,6 +4,7 @@ import { createLoginToken } from './auth';
 import { one, q, randomToken, sha256, type User } from './db';
 import { button, esc, sendMail } from './mail';
 import { appSecret } from '../wspolne/secret';
+import { SITE } from '../wysylki/nadawca';
 
 // Logowanie do panelu: e-mail + hasło (src/lib/panel/haslo.ts), potem 6-cyfrowy kod z e-maila.
 // W ciasteczku `ut_2fa` jest losowy token wyzwania; w bazie tylko jego skrót (login_challenges).
@@ -201,10 +202,11 @@ export const clearChallengeCookie = (cookies: AstroCookies) => cookies.delete(CH
 // ---------- hasło: link do ustawienia / resetu ----------
 
 /** Wysyła link do ustawienia hasła (20 min, jednorazowy). Zwraca true, gdy mail poszedł. */
-export async function sendPasswordLink(email: string, origin: string): Promise<boolean> {
+export async function sendPasswordLink(email: string): Promise<boolean> {
   const created = await createLoginToken(email);
   if (!created) return false;
-  const link = `${origin}/admin/nowe-haslo/?t=${created.token}`;
+  // Adres zawsze z ustalonej strony (SITE), nie z nagłówków żądania: podszyta domena nie trafi do maila.
+  const link = `${SITE}/admin/nowe-haslo/?t=${created.token}`;
   return sendMail({
     to: created.user.email,
     subject: 'Ustawienie hasła do panelu MAS',

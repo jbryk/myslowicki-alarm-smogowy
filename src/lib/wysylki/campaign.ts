@@ -1,5 +1,4 @@
-import { Pool } from '@neondatabase/serverless';
-import { env, one, q } from '../panel/db';
+import { env, one, q, withTx } from '../panel/db';
 import {
   marketabilityReason,
   REQUIRE_CONSENT,
@@ -87,30 +86,6 @@ const PORCJA_LOOP_GUARD = 20;
 export function dailyCap(): number {
   const n = Number.parseInt(env('MARKETING_DAILY_CAP') ?? '', 10);
   return Number.isFinite(n) && n > 0 ? n : 3000;
-}
-
-interface Tx {
-  query: (text: string, params?: unknown[]) => Promise<{ rows: any[]; rowCount: number | null }>;
-}
-
-/** Transakcja na osobnym połączeniu (potrzebne przy potwierdzeniu i cofnięciu). */
-async function withTx<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
-  const url = env('DATABASE_URL_UNPOOLED') || env('DATABASE_URL');
-  if (!url) throw new WysylkiError('Brak DATABASE_URL.', 500);
-  const pool = new Pool({ connectionString: url });
-  const client = await pool.connect();
-  try {
-    await client.query('begin');
-    const out = await fn(client as unknown as Tx);
-    await client.query('commit');
-    return out;
-  } catch (err) {
-    await client.query('rollback').catch(() => undefined);
-    throw err;
-  } finally {
-    client.release();
-    await pool.end();
-  }
 }
 
 export async function getCampaign(id: string): Promise<CampaignRow | null> {
@@ -429,14 +404,42 @@ async function markRows(status: 'pominiety' | 'blad', items: { rid: string; kind
   );
 }
 
-async function newBatch(campaignId: string, rows: RecipientRow[]): Promise<string> {
+/**
+ * Tworzy partię z odbiorców, którzy nadal czekają. Warunek status = 'czeka' chroni przed tym,
+ * że dwa procesy wezmą te same adresy. Zwraca tylko adresy zajęte przez ten proces (null, gdy żadnego).
+ */
+async function newBatch(campaignId: string, rows: RecipientRow[]): Promise<{ id: string; rows: RecipientRow[] } | null> {
   const b = await one<{ id: string }>(`insert into campaign_batches (campaign_id) values ($1) returning id`, [campaignId]);
   if (!b) throw new WysylkiError('Nie udało się utworzyć partii.', 500);
-  await q(`update campaign_recipients set status = 'w_trakcie', batch_id = $2 where id = any($1::uuid[])`, [
-    rows.map((r) => r.rid),
-    b.id,
-  ]);
-  return b.id;
+  const zajete = await q<{ rid: string }>(
+    `update campaign_recipients set status = 'w_trakcie', batch_id = $2
+      where id = any($1::uuid[]) and status = 'czeka' returning id as rid`,
+    [rows.map((r) => r.rid), b.id],
+  );
+  const ids = new Set(zajete.map((z) => z.rid));
+  const mine = rows.filter((r) => ids.has(r.rid));
+  if (!mine.length) {
+    await q(`delete from campaign_batches where id = $1`, [b.id]);
+    return null;
+  }
+  return { id: b.id, rows: mine };
+}
+
+/** Przedłuża blokadę porcji o 3 minuty. Zwraca false, gdy blokada już nie jest nasza (wygasła i przejął ją inny proces). */
+async function przedluzBlokade(lock: PorcjaLock): Promise<boolean> {
+  const r = await q<{ token: string }>(
+    `update campaigns set lock_until = now() + interval '3 minutes'
+      where id = $1 and lock_until = $2::timestamptz returning lock_until::text as token`,
+    [lock.id, lock.token],
+  );
+  if (!r.length) return false;
+  lock.token = r[0].token;
+  return true;
+}
+
+interface PorcjaLock {
+  id: string;
+  token: string;
 }
 
 async function failBatch(batchId: string, message: string): Promise<void> {
@@ -550,7 +553,7 @@ async function checkStop(campaignId: string): Promise<PorcjaReason | null> {
   return null;
 }
 
-async function runLocked(c: CampaignRow, max: number, category: ContactCategory | null): Promise<PorcjaResult> {
+async function runLocked(c: CampaignRow, max: number, category: ContactCategory | null, lock: PorcjaLock): Promise<PorcjaResult> {
   let sent = 0;
   let failed = 0;
   let network = false;
@@ -585,6 +588,10 @@ async function runLocked(c: CampaignRow, max: number, category: ContactCategory 
       break;
     }
     budget -= ok.length;
+    if (!(await przedluzBlokade(lock))) {
+      powod = 'trwa';
+      break;
+    }
     const r = await dispatch(c, b.id, ok);
     sent += r.sent;
     failed += r.failed;
@@ -624,9 +631,14 @@ async function runLocked(c: CampaignRow, max: number, category: ContactCategory 
 
     // Ta sama kolejność co przy ponowieniu partii (order by r.id): inaczej Resend odrzuci powtórzony Idempotency-Key.
     ok.sort((a, b) => (a.rid < b.rid ? -1 : a.rid > b.rid ? 1 : 0));
-    const batchId = await newBatch(c.id, ok);
-    budget -= ok.length;
-    const r = await dispatch(c, batchId, ok);
+    const lote = await newBatch(c.id, ok);
+    if (!lote) continue;
+    budget -= lote.rows.length;
+    if (!(await przedluzBlokade(lock))) {
+      powod = 'trwa';
+      break;
+    }
+    const r = await dispatch(c, lote.id, lote.rows);
     sent += r.sent;
     failed += r.failed;
     if (r.network) network = true;
@@ -667,15 +679,17 @@ export async function runPorcja(id: string, opts: { maxRecipients?: number; cate
   if (hashCampaignContent(c) !== c.content_hash) return blocked;
   if (c.recipients_total === 0) return { ...blocked, powod: 'brak_adresow' };
 
-  const lock = await q<{ id: string }>(
+  const zajeta = await q<{ token: string }>(
     `update campaigns set lock_until = now() + interval '3 minutes'
-      where id = $1 and (lock_until is null or lock_until < now()) returning id`,
+      where id = $1 and (lock_until is null or lock_until < now()) returning lock_until::text as token`,
     [id],
   );
-  if (!lock.length) return { ...blocked, powod: 'trwa' };
+  if (!zajeta.length) return { ...blocked, powod: 'trwa' };
+  const lock: PorcjaLock = { id, token: zajeta[0].token };
   try {
-    return await runLocked(c, max, opts.category ?? null);
+    return await runLocked(c, max, opts.category ?? null, lock);
   } finally {
-    await q(`update campaigns set lock_until = null where id = $1`, [id]);
+    // Zwalniamy tylko własną blokadę (ta sama wartość lock_until). Cudza, przejęta po wygaśnięciu, zostaje.
+    await q(`update campaigns set lock_until = null where id = $1 and lock_until = $2::timestamptz`, [lock.id, lock.token]);
   }
 }

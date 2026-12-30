@@ -38,7 +38,11 @@ export const prerender = false;
 
 const back = (path: string, query = '') => `${path}${query ? `?${query}` : ''}`;
 
-export const POST: APIRoute = async ({ request, cookies, redirect, url }) => {
+// Token ustawiania hasła po błędzie formularza (ciasteczko zamiast adresu).
+const RESET_COOKIE = 'mas_reset';
+const RESET_PATH = '/admin/nowe-haslo';
+
+export const POST: APIRoute = async ({ request, cookies, redirect }) => {
   if (!sameOrigin(request)) return new Response('Niedozwolone źródło żądania.', { status: 403 });
   const form = await request.formData();
   const action = String(form.get('action') ?? '');
@@ -107,7 +111,7 @@ export const POST: APIRoute = async ({ request, cookies, redirect, url }) => {
     // Czas też wyrównujemy (padTo): wysyłka maila trwa tylko dla istniejących kont.
     if (!(await resetLimited(ip))) {
       await recordFailure([key]);
-      if (isEmail(email)) await sendPasswordLink(email, url.origin);
+      if (isEmail(email)) await sendPasswordLink(email);
     }
     await padTo(started, 1500);
     return redirect('/admin/haslo/?wyslano=1', 303);
@@ -117,11 +121,16 @@ export const POST: APIRoute = async ({ request, cookies, redirect, url }) => {
     const token = String(form.get('t') ?? '');
     const password = String(form.get('password') ?? '');
     const repeat = String(form.get('password2') ?? '');
-    const tokenQuery = `t=${encodeURIComponent(token)}`;
-    if (password.length < MIN_PASSWORD_LENGTH) return redirect(back('/admin/nowe-haslo/', `${tokenQuery}&blad=krotkie`), 303);
-    if (password.length > MAX_PASSWORD_LENGTH) return redirect(back('/admin/nowe-haslo/', `${tokenQuery}&blad=dlugie`), 303);
-    if (password !== repeat) return redirect(back('/admin/nowe-haslo/', `${tokenQuery}&blad=rozne`), 303);
+    // Po błędzie token wraca do krótkiego ciasteczka (nie do adresu): adres nie trafia do historii i logów.
+    const wrocZBledem = (blad: string) => {
+      cookies.set(RESET_COOKIE, token, { path: RESET_PATH, httpOnly: true, secure: true, sameSite: 'strict', maxAge: 20 * 60 });
+      return redirect(back('/admin/nowe-haslo/', `blad=${blad}`), 303);
+    };
+    if (password.length < MIN_PASSWORD_LENGTH) return wrocZBledem('krotkie');
+    if (password.length > MAX_PASSWORD_LENGTH) return wrocZBledem('dlugie');
+    if (password !== repeat) return wrocZBledem('rozne');
     const account = await consumePasswordToken(token);
+    cookies.delete(RESET_COOKIE, { path: RESET_PATH });
     if (!account) return redirect('/admin/haslo/?blad=link', 303);
     await setUserPassword(account.id, await hashPassword(password));
     return redirect('/admin/?haslo=1', 303);

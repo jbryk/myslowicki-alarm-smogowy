@@ -17,8 +17,20 @@ export const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,199}$/;
 const OBRAZ_RE = /^\/(okladki|prace)\/[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.(jpe?g|png|webp|gif|svg|avif)$/i;
 export const SAFE_PLIK_RE = /^[a-z0-9][a-z0-9._-]{0,100}\.(jpe?g|png|webp)$/i;
 
-/** Zabronione w treści Markdown: aktywne elementy HTML (panel zapisuje tylko zwykły tekst i Markdown). */
-const NIEBEZPIECZNE_HTML = /<\s*\/?\s*(script|iframe|object|embed|style|form|link|meta)\b/i;
+/**
+ * Zabronione w treści Markdown: aktywne elementy HTML, obsługa zdarzeń (onerror, onload…) w znacznikach
+ * i adresy javascript:/vbscript:/data:text/html. Panel zapisuje zwykły tekst i Markdown; obrazy wstawiamy
+ * składnią Markdown, a nie znacznikiem <img>. Treść trafia na stronę przez Astro <Content />, więc to jedyna bariera.
+ */
+const NIEBEZPIECZNE_HTML = new RegExp(
+  [
+    '<\\s*\\/?\\s*(script|iframe|object|embed|style|form|link|meta|svg|math|base|img|frame|frameset|applet)\\b',
+    '<[^>]*\\son[a-z]+\\s*=',
+    '(javascript|vbscript)\\s*:',
+    'data\\s*:\\s*text\\/html',
+  ].join('|'),
+  'i',
+);
 
 export interface Aktualnosc {
   tytul: string;
