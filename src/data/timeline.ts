@@ -27,6 +27,7 @@ export const wydarzenia: Wydarzenie[] = [
   { rok: '2021', data: 'lipiec 2021', tytul: 'Sieć pyłomierzy Airly', opis: 'Kolejne czujniki: SP nr 16 i OSP Kosztowy, później Urząd Miasta i biblioteka w Brzezince.', kat: 'Pomiary', kamien: true },
   { rok: '2021', data: '22 października 2021', tytul: 'Petycja: 6 mln zł na 2022', opis: 'Nacisk na utrzymanie wysokiego budżetu na dopłaty dla mieszkańców.', kat: 'Petycja' },
   { rok: '2022', data: '29 stycznia 2022', tytul: 'Smogowy dron nad Mysłowicami', opis: 'Nagłośnienie tematu kontroli palenisk z powietrza.', kat: 'Media' },
+  { rok: '2022', data: '1 marca 2022', tytul: 'Mobilne Płuca na placu Wolności', opis: 'Instalacja Polskiego Alarmu Smogowego pierwszy raz w Mysłowicach. Po dwóch tygodniach białe płuca były całkiem czarne.', kat: 'Akcja', kamien: true },
   { rok: '2022', data: '2022', tytul: 'Konsultacje PONE i POŚ', opis: 'Opiniowanie miejskich dokumentów: programu ograniczania niskiej emisji i ochrony środowiska.', kat: 'Petycja', kamien: true },
   { rok: '2022', data: '20 listopada 2022', tytul: 'Petycja ws. budżetu na kotły', opis: 'Wniosek o informację publiczną i petycja w sprawie finansowania wymiany kotłów.', kat: 'Petycja' },
   { rok: '2023', data: '27 marca 2023', tytul: 'Komisja gospodarki — PONE', opis: 'Udział w pracach komisji Rady Miasta nad realizacją programu wymiany kotłów.', kat: 'Spotkanie' },
@@ -36,6 +37,8 @@ export const wydarzenia: Wydarzenie[] = [
   { rok: '2026', data: 'styczeń 2026', tytul: 'Silny epizod smogowy', opis: 'Przekroczenia norm w Mysłowicach; nagłośnienie problemu wyłączania pyłomierzy przez miasto.', kat: 'Media' },
   { rok: '2026', data: '15 kwietnia 2026', tytul: 'Konferencja „Smogowi mówimy NIE!”', opis: 'Finał akcji edukacyjnej w ramach grantu „Nasze powietrze”: naukowcy, samorząd i młodzież razem o czystym powietrzu.', kat: 'Spotkanie', kamien: true },
   { rok: '2026', data: '2026', tytul: 'Nowa strona internetowa', opis: 'Uruchomienie domeny myslowicki-alarm-smogowy.pl i nowoczesnej strony ruchu.', kat: 'Start' },
+  { rok: '2026', data: 'październik 2026', tytul: 'Grant „Nasze Powietrze” na film o smogu', opis: 'Dotacja w 10. edycji programu Polskiego Alarmu Smogowego, zdobyta razem z Fundacją Ziemia Ukochana. Powstają film edukacyjny i cztery krótkie spoty o powietrzu w Mysłowicach.', kat: 'Edukacja' },
+  { rok: '2026', data: 'grudzień 2026', tytul: 'Mobilne Płuca wracają do Mysłowic', opis: 'Instalacja kampanii „Zobacz, czym oddychasz” stoi przy Wojewódzkim Pogotowiu Ratunkowym, ul. Mikołowska 50L, do 26 stycznia 2027. Transmisja na żywo przez całą dobę.', kat: 'Akcja', kamien: true },
 ];
 
 export const kamienie = wydarzenia.filter((w) => w.kamien);
