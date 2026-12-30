@@ -44,7 +44,7 @@ export const POST: APIRoute = async ({ request, cookies, redirect, url }) => {
   const action = String(form.get('action') ?? '');
   const ip = clientIp(request);
   const ua = request.headers.get('user-agent') ?? '';
-  // Pierwsze logowanie po wdrożeniu: logowanie potrzebuje tabel z migracji (007), więc uzupełniamy je tutaj.
+  // Pierwsze logowanie po wdrożeniu: logowanie potrzebuje tabel z migracji (001), więc uzupełniamy je tutaj.
   if (action !== 'logout') await ensureMigrated();
 
   if (action === 'password') {

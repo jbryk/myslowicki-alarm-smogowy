@@ -74,6 +74,8 @@ import Base from '../layouts/Base.astro';
         pokaz('Dziękujemy, wiadomość wysłana. Odpowiemy na podany adres e-mail.', 'ok');
       } else if (r.status === 400) {
         pokaz('Sprawdź, czy imię, adres e-mail i wiadomość są wpisane poprawnie.', 'blad');
+      } else if (r.status === 429) {
+        pokaz('Z tego adresu wysłano już kilka wiadomości. Spróbuj ponownie za godzinę.', 'blad');
       } else {
         throw new Error(String(r.status));
       }

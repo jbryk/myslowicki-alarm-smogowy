@@ -1,0 +1,234 @@
+---
+import PanelLayout from '../../../../components/panel/PanelLayout.astro';
+import { getUser } from '../../../../lib/panel/auth';
+import { CAMPAIGN_STATUS_LABELS, getCampaign } from '../../../../lib/wysylki/campaign';
+import { filterFromSearch, loadSelectionView } from '../../../../lib/wysylki/selection';
+import { CONTACT_CATEGORIES, CATEGORY_LABELS, CONTACT_SOURCES, SOURCE_LABELS, SKIP_REASON_LABELS } from '../../../../lib/kontakty/model';
+import { MIGRATION_HINT, withTables } from '../../../../lib/wspolne/db-ready';
+import { UUID_RE } from '../../../../lib/wysylki/guard';
+
+export const prerender = false;
+const user = await getUser(Astro.cookies);
+if (!user) return Astro.redirect('/admin/');
+
+const id = Astro.params.id ?? '';
+if (!UUID_RE.test(id)) return Astro.redirect('/panel/wysylki/');
+
+const isAdmin = user.role === 'admin';
+const PAGE = 100;
+const page = Math.max(0, Number.parseInt(Astro.url.searchParams.get('strona') ?? '0', 10) || 0);
+const filter = filterFromSearch(Astro.url.searchParams);
+const loaded = isAdmin ? await withTables(() => getCampaign(id), null) : { value: null, missing: false };
+const c = loaded.value;
+const view = c && isAdmin
+  ? await withTables(() => loadSelectionView(id, filter, PAGE, page * PAGE), null)
+  : { value: null, missing: false };
+const v = view.value;
+const draft = c?.status === 'szkic';
+const pages = v ? Math.max(1, Math.ceil(v.summary.matching / PAGE)) : 1;
+const qs = (extra: Record<string, string>) => {
+  const sp = new URLSearchParams(Astro.url.search);
+  sp.delete('strona');
+  for (const [k, val] of Object.entries(extra)) sp.set(k, val);
+  const s = sp.toString();
+  return `?${s}`;
+};
+const cats = filter.categories ?? [];
+---
+
+<PanelLayout title="Odbiorcy" user={user} active="wysylki" wide>
+  <p class="p-sub"><a class="p-link" href={`/panel/wysylki/${id}/`}>← Wróć do wysyłki</a></p>
+
+  {!isAdmin && <div class="p-alert err">Ta sekcja jest tylko dla administratora.</div>}
+  {view.missing && <div class="p-alert err">{MIGRATION_HINT}</div>}
+  {isAdmin && !view.missing && !c && <div class="p-alert err">Nie znaleziono wysyłki.</div>}
+
+  {c && isAdmin && v && (
+    <div id="root" data-campaign={c.id}>
+      <div class="p-row p-between head">
+        <div>
+          <h1 class="p-h1">Odbiorcy: {c.name}</h1>
+          <p class="p-sub"><span class={`badge ${c.status}`}>{CAMPAIGN_STATUS_LABELS[c.status]}</span></p>
+        </div>
+      </div>
+
+      {!draft && (
+        <div class="p-alert err">Wysyłka jest już potwierdzona. Odbiorców nie można zmieniać.</div>
+      )}
+
+      <section class="p-card">
+        <form method="get" class="p-grid cols-3">
+          <fieldset>
+            <legend class="p-label">Kategoria</legend>
+            {CONTACT_CATEGORIES.map((k) => (
+              <label class="small check">
+                <input type="checkbox" name="kategoria" value={k} checked={cats.includes(k)} /> {CATEGORY_LABELS[k]}
+              </label>
+            ))}
+          </fieldset>
+          <div>
+            <label class="p-label" for="zrodlo">Źródło</label>
+            <select class="p-select" id="zrodlo" name="zrodlo">
+              <option value="">Wszystkie</option>
+              {CONTACT_SOURCES.map((s) => (
+                <option value={s} selected={filter.source === s}>{SOURCE_LABELS[s]}</option>
+              ))}
+            </select>
+            <label class="p-label" for="lista">Lista zapisana</label>
+            <select class="p-select" id="lista" name="lista">
+              <option value="">Wszystkie</option>
+              {v.lists.map((l) => (
+                <option value={l.id} selected={filter.listId === l.id}>{l.name} ({l.n})</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label class="p-label" for="tag">Etykieta</label>
+            <input class="p-input" id="tag" name="tag" value={filter.tag ?? ''} />
+            <label class="p-label" for="q">Szukaj (nazwa, firma, e-mail)</label>
+            <input class="p-input" id="q" name="q" value={filter.q ?? ''} />
+          </div>
+          <p class="p-row">
+            <button class="p-btn" type="submit">Filtruj</button>
+            <a class="p-link" href={Astro.url.pathname}>Wyczyść</a>
+          </p>
+        </form>
+      </section>
+
+      <section class="p-card">
+        <p>
+          Zaznaczonych: <b>{v.summary.selected}</b> · pasuje do filtra: <b>{v.summary.matching}</b> ·
+          spełnia warunek wysyłki: <b>{v.summary.ok}</b>
+        </p>
+        <p class="small">
+          Pominięte: {(Object.keys(SKIP_REASON_LABELS) as (keyof typeof SKIP_REASON_LABELS)[])
+            .map((k) => `${SKIP_REASON_LABELS[k]}: ${v.summary.skipped[k]}`).join(' · ')}
+        </p>
+        {draft && (
+          <p class="p-row">
+            <button class="p-btn" type="button" data-bulk="add" data-count={v.summary.matching}>Zaznacz wszystkie z filtra ({v.summary.matching})</button>
+            <button class="p-btn ghost" type="button" data-bulk="remove">Odznacz wszystkie z filtra</button>
+            <button class="p-btn ghost" type="button" id="save-list">Zapisz zaznaczenie jako listę</button>
+          </p>
+        )}
+        {draft && v.lists.length > 0 && (
+          <p class="p-row">
+            <select class="p-select" id="add-list">
+              {v.lists.map((l) => <option value={l.id}>{l.name} ({l.n})</option>)}
+            </select>
+            <button class="p-btn ghost" type="button" id="add-list-btn">Dodaj listę do zaznaczenia</button>
+          </p>
+        )}
+        <p class="small msg" id="msg" role="status"></p>
+      </section>
+
+      <table class="p-table">
+        <thead>
+          <tr>
+            <th style="width:2rem"><span class="sr">Zaznacz</span></th>
+            <th>Nazwa</th>
+            <th>E-mail</th>
+            <th>Firma</th>
+            <th>Kategoria</th>
+            <th>Źródło</th>
+            <th>Warunek</th>
+          </tr>
+        </thead>
+        <tbody>
+          {v.rows.map((r) => (
+            <tr>
+              <td>
+                <input type="checkbox" data-row={r.id} checked={r.selected} disabled={!draft} aria-label={`Zaznacz ${r.email}`} />
+              </td>
+              <td>{r.name ?? '–'}</td>
+              <td>{r.email}</td>
+              <td>{r.company ?? '–'}</td>
+              <td>{CATEGORY_LABELS[r.category]}</td>
+              <td>{SOURCE_LABELS[r.source]}</td>
+              <td>{r.reason ? <span class="small muted">{SKIP_REASON_LABELS[r.reason]}</span> : <span class="small">OK</span>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {v.rows.length === 0 && <div class="p-empty">Brak kontaktów dla tego filtra.</div>}
+
+      {pages > 1 && (
+        <p class="p-row">
+          {page > 0 && <a class="p-link" href={qs({ strona: String(page - 1) })}>← Poprzednia</a>}
+          <span class="small">Strona {page + 1} z {pages}</span>
+          {page + 1 < pages && <a class="p-link" href={qs({ strona: String(page + 1) })}>Następna →</a>}
+        </p>
+      )}
+    </div>
+
+    <script>
+      (() => {
+        const root = document.getElementById('root');
+        if (!root) return;
+        const id = root.dataset.campaign as string;
+        const msg = document.getElementById('msg') as HTMLElement;
+        const JSON_HDR = { 'Content-Type': 'application/json' };
+
+        // Filtr z bieżącego adresu, w tym samym kształcie co na serwerze.
+        const currentFilter = () => {
+          const sp = new URLSearchParams(location.search);
+          return {
+            categories: sp.getAll('kategoria'),
+            source: sp.get('zrodlo') || undefined,
+            tag: sp.get('tag') || undefined,
+            listId: sp.get('lista') || undefined,
+            q: sp.get('q') || undefined,
+          };
+        };
+
+        async function act(body: Record<string, unknown>): Promise<boolean> {
+          msg.textContent = 'Zapisywanie…';
+          try {
+            const res = await fetch(`/api/panel/wysylki/${id}/odbiorcy`, {
+              method: 'POST', headers: JSON_HDR, body: JSON.stringify(body),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+              msg.textContent = data.error || 'Nie udało się zapisać.';
+              return false;
+            }
+            window.location.reload();
+            return true;
+          } catch {
+            msg.textContent = 'Brak połączenia z serwerem. Spróbuj ponownie.';
+            return false;
+          }
+        }
+
+        // Po błędzie zaznaczenie wraca do stanu z serwera, żeby pole nie kłamało.
+        document.querySelectorAll<HTMLInputElement>('input[data-row]').forEach((box) => {
+          box.addEventListener('change', async () => {
+            const ok = await act({ op: box.checked ? 'add' : 'remove', ids: [box.dataset.row] });
+            if (!ok) box.checked = !box.checked;
+          });
+        });
+
+        document.querySelectorAll<HTMLButtonElement>('button[data-bulk]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const op = btn.dataset.bulk === 'add' ? 'add' : 'remove';
+            const count = Number(btn.dataset.count ?? 0);
+            if (op === 'add' && !confirm(`Zaznaczyć wszystkich z filtra (${count})?`)) return;
+            if (op === 'remove' && !confirm('Odznaczyć wszystkich z filtra?')) return;
+            act({ op, filter: currentFilter() });
+          });
+        });
+
+        document.getElementById('save-list')?.addEventListener('click', () => {
+          const name = prompt('Nazwa nowej listy (np. „Klienci 2026 – ogłoszenie”):');
+          if (!name) return;
+          act({ op: 'zapisz_liste', name });
+        });
+
+        document.getElementById('add-list-btn')?.addEventListener('click', () => {
+          const sel = document.getElementById('add-list') as HTMLSelectElement | null;
+          if (sel?.value) act({ op: 'dodaj_liste', listId: sel.value });
+        });
+      })();
+    </script>
+  )}
+</PanelLayout>

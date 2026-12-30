@@ -1,0 +1,31 @@
+---
+import PanelLayout from '../../../../../components/panel/PanelLayout.astro';
+import AktualnoscForm from '../../../../../components/panel/AktualnoscForm.astro';
+import { getUser } from '../../../../../lib/panel/auth';
+import { hasToken } from '../../../../../lib/tresci/github';
+import { AKTUALNOSC_DOMYSLNY_AUTOR } from '../../../../../lib/tresci/schema';
+
+// Nowa aktualność. Adres strony tworzy się z daty i tytułu (np. 2027-01-15-tytul).
+export const prerender = false;
+const user = await getUser(Astro.cookies);
+if (!user) return Astro.redirect('/admin/');
+const token = hasToken();
+const dzisiaj = new Date().toISOString().slice(0, 10);
+---
+
+<PanelLayout title="Nowa aktualność" user={user} active="aktualnosci">
+  <p class="p-sub"><a href="/panel/strona/aktualnosci/">← Aktualności</a></p>
+  <h1 class="p-h1">Nowa aktualność</h1>
+  {
+    !token && (
+      <div class="p-alert err">
+        Zapis wymaga zmiennej <code>GITHUB_CONTENT_TOKEN</code> w ustawieniach Vercel. Bez niej formularz nie zapisze wpisu.
+      </div>
+    )
+  }
+  <AktualnoscForm
+    tryb="nowa"
+    zapisBlokada={!token}
+    dane={{ tytul: '', data: dzisiaj, opis: '', obraz: '', autor: AKTUALNOSC_DOMYSLNY_AUTOR, body: '' }}
+  />
+</PanelLayout>

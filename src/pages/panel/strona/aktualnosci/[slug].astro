@@ -1,0 +1,44 @@
+---
+import PanelLayout from '../../../../components/panel/PanelLayout.astro';
+import AktualnoscForm from '../../../../components/panel/AktualnoscForm.astro';
+import { getUser } from '../../../../lib/panel/auth';
+import { GitHubError, hasToken, readFile } from '../../../../lib/tresci/github';
+import { AKTUALNOSCI_DIR, SLUG_RE, aktualnoscZPliku } from '../../../../lib/tresci/schema';
+
+// Edycja aktualności: treść wczytywana z repozytorium (najnowsza wersja), żeby nie nadpisać cudzej zmiany.
+export const prerender = false;
+const user = await getUser(Astro.cookies);
+if (!user) return Astro.redirect('/admin/');
+const slug = Astro.params.slug ?? '';
+if (!SLUG_RE.test(slug)) return Astro.redirect('/panel/strona/aktualnosci/');
+
+const token = hasToken();
+let plik: { text: string; sha: string } | null = null;
+let blad = '';
+if (token) {
+  try {
+    plik = await readFile(`${AKTUALNOSCI_DIR}/${slug}.md`);
+  } catch (e) {
+    blad = e instanceof GitHubError || e instanceof Error ? e.message : 'Nie udało się wczytać aktualności.';
+  }
+}
+const zapisano = Astro.url.searchParams.has('zapisano');
+const dane = plik ? aktualnoscZPliku(plik.text) : null;
+---
+
+<PanelLayout title={dane?.tytul ?? 'Aktualność'} user={user} active="aktualnosci">
+  <p class="p-sub"><a href="/panel/strona/aktualnosci/">← Aktualności</a></p>
+  <h1 class="p-h1">Edycja aktualności</h1>
+  <p class="p-sub">Adres strony: <code>/aktualnosci/{slug}/</code>. Adres się nie zmienia, nawet po zmianie daty.</p>
+
+  {!token && <div class="p-alert err">Edycja wymaga zmiennej <code>GITHUB_CONTENT_TOKEN</code> w ustawieniach Vercel.</div>}
+  {blad && <div class="p-alert err">{blad}</div>}
+  {zapisano && <div class="p-alert ok">Zapisano. Zmiana pojawi się na stronie za ok. 2 minuty.</div>}
+  {token && !plik && !blad && <div class="p-alert err">Nie znaleziono tej aktualności w repozytorium.</div>}
+
+  {
+    plik && dane && (
+      <AktualnoscForm tryb="edycja" slug={slug} sha={plik.sha} dane={dane} />
+    )
+  }
+</PanelLayout>

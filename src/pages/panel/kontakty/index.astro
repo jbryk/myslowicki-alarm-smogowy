@@ -1,0 +1,549 @@
+---
+import PanelLayout from '../../../components/panel/PanelLayout.astro';
+import { getUser } from '../../../lib/panel/auth';
+import { MIGRATION_HINT, withTables } from '../../../lib/wspolne/db-ready';
+import { CATEGORY_LABELS, CONTACT_CATEGORIES, CONTACT_SOURCES, SOURCE_LABELS, type Contact } from '../../../lib/kontakty/model';
+import {
+  countByCategory,
+  filterFromSearchParams,
+  isContactSort,
+  listKontakty,
+  listLists,
+  listTagCounts,
+  type ContactFilter,
+  type ContactListRow,
+  type ContactSort,
+} from '../../../lib/kontakty/store';
+
+// Kontakty: 1) zawęź (szybkie filtry + nagłówek tabeli), 2) zaznacz i zapisz jako listę do wysyłki, 3) tabela z edycją w wierszu.
+export const prerender = false;
+const user = await getUser(Astro.cookies);
+if (!user) return Astro.redirect('/admin/');
+const isAdmin = user.role === 'admin';
+
+const sp = Astro.url.searchParams;
+const filter: ContactFilter = filterFromSearchParams(sp);
+const PAGE = 50;
+const page = Math.max(1, Math.floor(Number(sp.get('strona')) || 1));
+const sortRaw = sp.get('sort');
+const sort: ContactSort | undefined = isContactSort(sortRaw) ? sortRaw : undefined;
+const desc = sp.get('kier') === 'malejaco';
+
+type Data = {
+  rows: Contact[];
+  total: number;
+  lists: ContactListRow[];
+  tags: { tag: string; n: number }[];
+  counts: Record<string, number>;
+};
+const { value: data, missing } = await withTables<Data>(
+  async () => {
+    const [res, lists, tags, counts] = await Promise.all([
+      listKontakty(filter, { limit: PAGE, offset: (page - 1) * PAGE, sort, desc }),
+      listLists(),
+      listTagCounts(),
+      countByCategory(),
+    ]);
+    return { ...res, lists, tags, counts };
+  },
+  { rows: [], total: 0, lists: [], tags: [], counts: {} },
+);
+const allCount = Object.values(data.counts).reduce((a, b) => a + b, 0);
+const pages = Math.max(1, Math.ceil(data.total / PAGE));
+const pageHref = (n: number) => {
+  const s = new URLSearchParams(sp);
+  s.set('strona', String(n));
+  return `?${s.toString()}`;
+};
+/** Adres z bieżącymi filtrami i zmienionymi parametrami (null usuwa parametr). Zawsze od strony 1. */
+const hrefWith = (changes: Record<string, string | null>) => {
+  const s = new URLSearchParams(sp);
+  s.delete('strona');
+  for (const [k, v] of Object.entries(changes)) {
+    s.delete(k);
+    if (v !== null) s.set(k, v);
+  }
+  const q = s.toString();
+  return q ? `?${q}` : '/panel/kontakty/';
+};
+/** Klik w nagłówek: rosnąco, ponowny klik malejąco, trzeci powrót do domyślnego (najnowsze). */
+const sortHref = (key: ContactSort) =>
+  sort !== key ? hrefWith({ sort: key, kier: null }) : desc ? hrefWith({ sort: null, kier: null }) : hrefWith({ sort: key, kier: 'malejaco' });
+const sortMark = (key: ContactSort) => (sort === key ? (desc ? ' ↓' : ' ↑') : '');
+const oneCategory = filter.categories?.length === 1 ? filter.categories[0] : '';
+const noCategory = !filter.categories?.length;
+const currentList = filter.listId ? data.lists.find((l) => l.id === filter.listId) : undefined;
+const blockText = (c: Contact) => (c.unsubscribed_at ? 'wypisany' : c.suppressed_reason ? 'zablokowany' : '');
+const filterJson = JSON.stringify(filter);
+const hasFilter = Object.keys(filter).length > 0;
+const catOptions = CONTACT_CATEGORIES.map((c) => ({ value: c, label: CATEGORY_LABELS[c] }));
+/** Kategorie pokazywane jako szybkie filtry: te, w których są kontakty (albo właśnie wybrana). */
+const chipCategories = CONTACT_CATEGORIES.filter((c) => (data.counts[c] ?? 0) > 0 || filter.categories?.includes(c));
+/** Kolumny, które można pokazać lub ukryć (wybór zapamiętuje przeglądarka). */
+const COLUMNS = [
+  { key: 'kontakt', label: 'Kontakt' },
+  { key: 'kategoria', label: 'Kategoria' },
+  { key: 'zrodlo', label: 'Źródło' },
+  { key: 'etykiety', label: 'Etykiety' },
+  { key: 'telefon', label: 'Telefon' },
+  { key: 'miasto', label: 'Miasto' },
+  { key: 'dodano', label: 'Dodano' },
+];
+---
+
+<PanelLayout title="Kontakty" user={user} active="kontakty" wide>
+  <div class="p-row p-between">
+    <div>
+      <h1 class="p-h1">Kontakty</h1>
+      <p class="p-sub">Wybierz, kogo pokazać, zaznacz adresy i zapisz je jako listę do wysyłki.</p>
+    </div>
+    <p class="p-row">
+      <a class="p-btn ghost sm" href="/panel/kontakty/listy/">Listy ({data.lists.length})</a>
+      <a class="p-btn ghost sm" href="/panel/kontakty/weryfikacja/">Weryfikacja</a>
+      {isAdmin && <a class="p-btn ghost sm" href="/panel/kontakty/import/">Import</a>}
+    </p>
+  </div>
+
+  {missing && <div class="p-alert err">{MIGRATION_HINT}</div>}
+
+  <section class="p-card">
+    <h2 class="step-title"><span class="step-no">1</span> Kogo pokazać</h2>
+    <div class="chips">
+      <span class="p-label">Kategoria</span>
+      <a class:list={['chip', noCategory && 'on']} href={hrefWith({ kategoria: null })}>Wszystkie <b>{allCount}</b></a>
+      {chipCategories.map((c) => (
+        <a class:list={['chip', oneCategory === c && 'on']} href={hrefWith({ kategoria: oneCategory === c ? null : c })}>
+          {CATEGORY_LABELS[c]} <b>{data.counts[c] ?? 0}</b>
+        </a>
+      ))}
+    </div>
+    <div class="chips">
+      <span class="p-label">Lista</span>
+      {data.lists.length === 0 && <span class="muted small">Nie masz jeszcze list. Zaznacz adresy niżej i zapisz je jako listę.</span>}
+      {data.lists.map((l) => (
+        <a class:list={['chip', filter.listId === l.id && 'on']} href={hrefWith({ lista: filter.listId === l.id ? null : l.id })}>
+          {l.name} <b>{l.members}</b>
+        </a>
+      ))}
+    </div>
+    <form method="get" id="filtry" class="p-row">
+      {sort && <input type="hidden" name="sort" value={sort} />}
+      {sort && desc && <input type="hidden" name="kier" value="malejaco" />}
+      {filter.listId && <input type="hidden" name="lista" value={filter.listId} />}
+      {filter.proposal && <input type="hidden" name="propozycja" value={filter.proposal} />}
+      {(filter.categories?.length ?? 0) > 1 && filter.categories!.map((c) => <input type="hidden" name="kategoria" value={c} />)}
+      <label class="p-row"><span class="p-label">Domena</span>
+        <input class="p-input sm" name="domena" value={filter.domain ?? ''} placeholder="np. firma.pl" />
+      </label>
+      <label class="p-row"><span class="p-label">Weryfikacja</span>
+        <select class="p-select sm auto-submit" name="weryfikacja">
+          <option value="">wszystkie</option>
+          <option value="tak" selected={filter.verified === 'tak'}>zweryfikowane</option>
+          <option value="nie" selected={filter.verified === 'nie'}>niezweryfikowane</option>
+        </select>
+      </label>
+      <button class="p-btn sm" type="submit">Pokaż</button>
+      {hasFilter && <a class="p-link" href="/panel/kontakty/">Wyczyść wszystkie filtry</a>}
+      <span class="muted small">Szukanie, źródło i etykieta są w nagłówku tabeli.</span>
+    </form>
+  </section>
+
+  <section class="p-card sel-bar" id="bulk" data-filter={filterJson} data-list-id={currentList?.id ?? ''} data-list-name={currentList?.name ?? ''}>
+    <h2 class="step-title"><span class="step-no">2</span> Zaznacz i zapisz jako listę do wysyłki</h2>
+    <div class="p-row">
+      <span>Zaznaczono: <b id="sel">0</b> z <b>{data.total}</b></span>
+      <button type="button" class="p-btn ghost sm" id="all-filter" data-total={data.total} disabled={!hasFilter || data.total === 0}
+        title={hasFilter ? '' : 'Najpierw zawęź kontakty filtrem'}>Zaznacz wszystkie {data.total}</button>
+      <button type="button" class="p-btn ghost sm" id="clear">Odznacz</button>
+    </div>
+    <div class="p-row">
+      <span class="p-label">Lista</span>
+      <select class="p-select sm" id="bulk-list" aria-label="Lista">
+        <option value="__new">＋ nowa lista…</option>
+        {data.lists.map((l) => <option value={l.id}>{l.name} ({l.members})</option>)}
+      </select>
+      <input class="p-input sm" id="new-list-name" maxlength="120" placeholder="nazwa nowej listy, np. Życzenia 2026" />
+      <button class="p-btn sm" type="button" data-act="lista">Zapisz zaznaczone na liście</button>
+      {currentList && <button class="p-btn ghost sm" type="button" data-act="usun-z-listy">Usuń zaznaczone z listy „{currentList.name}”</button>}
+    </div>
+    <details>
+      <summary class="p-link small">Zmień kategorię zaznaczonych</summary>
+      <div class="p-row" style="margin-top:8px">
+        <select class="p-select sm" id="bulk-cat" aria-label="Kategoria">
+          <option value="">wybierz kategorię</option>
+          {CONTACT_CATEGORIES.map((c) => <option value={c}>{CATEGORY_LABELS[c]}</option>)}
+        </select>
+        <button class="p-btn ghost sm" type="button" data-act="kategoria">Ustaw kategorię</button>
+      </div>
+    </details>
+    <p class="p-alert" id="msg" hidden></p>
+    <p class="muted small">Listę wybierasz potem w wysyłce, w kroku „Odbiorcy”. Kontakty prywatne, do usunięcia i wypisani są pomijani przy wysyłce automatycznie.</p>
+  </section>
+
+  <section class="p-card">
+    <div class="p-row p-between">
+      <span class="muted small">
+        {data.total} {hasFilter ? 'w filtrze' : 'kontaktów'}{currentList ? ` · lista „${currentList.name}”` : ''}{sort ? ` · sortowanie: ${sort}${desc ? ' malejąco' : ' rosnąco'}` : ''}
+      </span>
+      <details class="col-menu">
+        <summary class="p-btn ghost sm">Kolumny</summary>
+        <div class="col-menu-list">
+          {COLUMNS.map((c) => <label class="small"><input type="checkbox" data-col-toggle={c.key} /> {c.label}</label>)}
+          <button type="button" class="p-link small" id="cols-reset">Przywróć domyślne kolumny i szerokości</button>
+        </div>
+      </details>
+    </div>
+    <style is:inline id="col-hide"></style>
+    <div class="scroll">
+      <table class="p-table cols" id="tbl" data-cats={JSON.stringify(catOptions)}>
+        <thead>
+          <tr>
+            <th><input type="checkbox" id="check-page" aria-label="Zaznacz tę stronę" /></th>
+            <th data-col="kontakt">
+              <a class="th-sort" href={sortHref('nazwa')}>Kontakt{sortMark('nazwa')}</a>
+              <span class="th-sub">
+                <a class="th-sort" href={sortHref('email')}>e-mail{sortMark('email')}</a> ·
+                <a class="th-sort" href={sortHref('firma')}>firma{sortMark('firma')}</a>
+              </span>
+            </th>
+            <th data-col="kategoria"><a class="th-sort" href={sortHref('kategoria')}>Kategoria{sortMark('kategoria')}</a></th>
+            <th data-col="zrodlo"><a class="th-sort" href={sortHref('zrodlo')}>Źródło{sortMark('zrodlo')}</a></th>
+            <th data-col="etykiety"><a class="th-sort" href={sortHref('etykiety')}>Etykiety{sortMark('etykiety')}</a></th>
+            <th data-col="telefon">Telefon</th>
+            <th data-col="miasto"><a class="th-sort" href={sortHref('miasto')}>Miasto{sortMark('miasto')}</a></th>
+            <th data-col="dodano"><a class="th-sort" href={sortHref('dodano')}>Dodano{sortMark('dodano')}</a></th>
+            <th></th>
+          </tr>
+          <tr class="th-filters">
+            <th></th>
+            <th data-col="kontakt"><input class="p-input sm" form="filtry" name="szukaj" value={filter.q ?? ''} placeholder="szukaj: nazwa, e-mail, firma" /></th>
+            <th data-col="kategoria">
+              <select class="p-select sm auto-submit" form="filtry" name="kategoria" disabled={(filter.categories?.length ?? 0) > 1}>
+                <option value="">wszystkie</option>
+                {CONTACT_CATEGORIES.map((c) => <option value={c} selected={oneCategory === c}>{CATEGORY_LABELS[c]}</option>)}
+              </select>
+            </th>
+            <th data-col="zrodlo">
+              <select class="p-select sm auto-submit" form="filtry" name="zrodlo">
+                <option value="">wszystkie</option>
+                {CONTACT_SOURCES.map((s) => <option value={s} selected={filter.source === s}>{SOURCE_LABELS[s]}</option>)}
+              </select>
+            </th>
+            <th data-col="etykiety">
+              <input class="p-input sm" form="filtry" name="etykieta" value={filter.tag ?? ''} list="tag-list" placeholder="etykieta" />
+              <datalist id="tag-list">{data.tags.map((t) => <option value={t.tag}>{t.n}</option>)}</datalist>
+            </th>
+            <th data-col="telefon"></th>
+            <th data-col="miasto"></th>
+            <th data-col="dodano"></th>
+            <th class="c-akcje"><button class="p-btn sm" type="submit" form="filtry">Filtruj</button></th>
+          </tr>
+        </thead>
+        <tbody>
+          {data.rows.map((c) => (
+            <tr data-id={c.id} data-email={c.email} data-name={c.name ?? ''} data-company={c.company ?? ''} data-category={c.category}>
+              <td><input type="checkbox" class="pick" value={c.id} /></td>
+              <td class="c-kontakt" data-col="kontakt">
+                <a class="p-link" href={`/panel/kontakty/${c.id}/`}><b class="v-name">{c.name || '–'}</b></a><br />
+                <span class="muted small"><span class="v-email">{c.email}</span><span class="v-company">{c.company ? ` · ${c.company}` : ''}</span></span>
+              </td>
+              <td class="c-kat" data-col="kategoria">
+                <a class="v-cat p-link quiet" href={hrefWith({ kategoria: c.category })}>{CATEGORY_LABELS[c.category]}</a>
+                {!c.verified_at && <span class="muted small"><br />niezweryfikowany</span>}
+                {blockText(c) && <span class="muted small"><br />{blockText(c)}</span>}
+              </td>
+              <td class="small" data-col="zrodlo"><a class="p-link quiet" href={hrefWith({ zrodlo: c.source })}>{SOURCE_LABELS[c.source]}</a></td>
+              <td class="small muted" data-col="etykiety">{c.tags.map((t, i) => <>{i > 0 && ', '}<a class="p-link quiet" href={hrefWith({ etykieta: t })}>{t}</a></>)}</td>
+              <td class="small" data-col="telefon">{c.phone ?? ''}</td>
+              <td class="small" data-col="miasto">{c.city ?? ''}</td>
+              <td class="small" data-col="dodano">{c.created_at.slice(0, 10)}</td>
+              <td class="c-akcje">
+                <button type="button" class="p-link" data-row="edit">Edytuj</button>
+                {isAdmin && <button type="button" class="p-link danger" data-row="del">Usuń</button>}
+              </td>
+            </tr>
+          ))}
+          {data.rows.length === 0 && (
+            <tr><td colspan="9" class="p-empty">Brak kontaktów dla tych filtrów.</td></tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+    <div class="p-row">
+      {page > 1 && <a class="p-link" href={pageHref(page - 1)}>Wstecz</a>}
+      <span class="muted small">strona {page} z {pages}</span>
+      {page < pages && <a class="p-link" href={pageHref(page + 1)}>Dalej</a>}
+    </div>
+  </section>
+</PanelLayout>
+
+<script>
+  import { initColumns, initHeaderFilters } from '../../../scripts/panel-columns';
+
+  type Body = Record<string, unknown>;
+  type Out = Record<string, any>;
+  const bulk = document.getElementById('bulk') as HTMLElement;
+  const filter = JSON.parse(bulk.dataset.filter || '{}') as Body;
+  const msg = document.getElementById('msg') as HTMLElement;
+  const selCount = document.getElementById('sel') as HTMLElement;
+  const allBtn = document.getElementById('all-filter') as HTMLButtonElement;
+  const total = Number(allBtn.dataset.total || 0);
+  const selected = new Set<string>();
+  let byFilter = false;
+
+  const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
+  const picks = () => [...document.querySelectorAll<HTMLInputElement>('input.pick')];
+  const count = () => (byFilter ? total : selected.size);
+  const refresh = () => {
+    selCount.textContent = String(count());
+    bulk.classList.toggle('has-sel', count() > 0);
+  };
+  /** Komunikat w pasku zaznaczenia. `html` tylko z własnych, zabezpieczonych fragmentów. */
+  const say = (text: string, ok: boolean, html = '') => {
+    msg.textContent = text;
+    if (html) msg.insertAdjacentHTML('beforeend', ` ${html}`);
+    msg.className = `p-alert ${ok ? 'ok' : 'err'}`;
+    msg.hidden = false;
+  };
+  const target = (): Body => (byFilter ? { filter } : { ids: [...selected] });
+  const send = async (url: string, method: string, body?: Body): Promise<{ ok: boolean; out: Out }> => {
+    try {
+      const res = await fetch(url, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+      return { ok: res.ok, out: (await res.json().catch(() => ({}))) as Out };
+    } catch {
+      return { ok: false, out: { error: 'Brak połączenia z serwerem. Spróbuj ponownie.' } };
+    }
+  };
+  const post = (url: string, body: Body) => send(url, 'POST', body);
+
+  // ---------- Zaznaczanie ----------
+  // Po „zaznacz wszystkie” zaznaczenie to cały filtr; ręczna zmiana zamienia je na to, co widać na stronie.
+  const syncFromDom = () => {
+    selected.clear();
+    picks().forEach((i) => {
+      if (i.checked) selected.add(i.value);
+    });
+  };
+  document.getElementById('check-page')?.addEventListener('change', (e) => {
+    const on = (e.target as HTMLInputElement).checked;
+    byFilter = false;
+    picks().forEach((i) => {
+      i.checked = on;
+      if (on) selected.add(i.value);
+      else selected.delete(i.value);
+    });
+    refresh();
+  });
+  allBtn.addEventListener('click', () => {
+    byFilter = true;
+    selected.clear();
+    picks().forEach((i) => (i.checked = true));
+    refresh();
+    say(`Zaznaczono wszystkie ${total} kontaktów z filtra (także z kolejnych stron).`, true);
+  });
+  document.getElementById('clear')?.addEventListener('click', () => {
+    byFilter = false;
+    selected.clear();
+    picks().forEach((i) => (i.checked = false));
+    const head = document.getElementById('check-page') as HTMLInputElement | null;
+    if (head) head.checked = false;
+    msg.hidden = true;
+    refresh();
+  });
+
+  // ---------- Lista do wysyłki i kategoria dla zaznaczonych ----------
+  const listSel = document.getElementById('bulk-list') as HTMLSelectElement;
+  const newName = document.getElementById('new-list-name') as HTMLInputElement;
+  const syncNewName = () => (newName.hidden = listSel.value !== '__new');
+  if (bulk.dataset.listId) listSel.value = bulk.dataset.listId;
+  listSel.addEventListener('change', syncNewName);
+  syncNewName();
+
+  const saveToList = async (btn: HTMLButtonElement) => {
+    let listId = listSel.value;
+    let listName = listSel.selectedOptions[0]?.textContent?.replace(/\s*\(\d+\)\s*$/, '') ?? '';
+    const n = count();
+    if (listId === '__new') {
+      listName = newName.value.trim();
+      if (!listName) {
+        newName.focus();
+        return say('Wpisz nazwę nowej listy.', false);
+      }
+      btn.disabled = true;
+      const made = await post('/api/panel/kontakty/listy', { action: 'utworz', name: listName });
+      if (!made.ok || !made.out.id) {
+        btn.disabled = false;
+        return say(made.out.error ?? 'Nie udało się utworzyć listy.', false);
+      }
+      listId = String(made.out.id);
+      // Lista już istnieje: gdyby dodawanie się nie udało, kolejna próba trafi do niej, a nie utworzy drugiej.
+      listSel.add(new Option(listName, listId, false, true));
+      newName.value = '';
+      syncNewName();
+    }
+    btn.disabled = true;
+    const { ok, out } = await post('/api/panel/kontakty/listy', { ...target(), action: 'dodaj', listId });
+    btn.disabled = false;
+    if (!ok) return say(out.error ?? 'Nie udało się zapisać na liście.', false);
+    const added = Number(out.changed ?? 0);
+    const already = n - added;
+    say(
+      `Lista „${listName}”: dodano ${added}${already > 0 ? `, ${already} już na niej było` : ''}.`,
+      true,
+      `<a class="p-link" href="/panel/kontakty/?lista=${esc(listId)}">Pokaż listę</a> · <a class="p-link" href="/panel/wysylki/">Przejdź do wysyłek</a>`,
+    );
+  };
+
+  document.querySelectorAll<HTMLButtonElement>('button[data-act]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (count() === 0) return say('Najpierw zaznacz kontakty w tabeli albo użyj „Zaznacz wszystkie”.', false);
+      const act = btn.dataset.act;
+      if (act === 'lista') return saveToList(btn);
+      let url = '/api/panel/kontakty/kategorie';
+      let body: Body = target();
+      if (act === 'kategoria') {
+        const category = (document.getElementById('bulk-cat') as HTMLSelectElement).value;
+        if (!category) return say('Wybierz kategorię.', false);
+        body = { ...body, category };
+      } else if (act === 'usun-z-listy') {
+        if (!confirm(`Usunąć ${count()} kontaktów z listy „${bulk.dataset.listName}”? Kontakty zostają w bazie.`)) return;
+        url = '/api/panel/kontakty/listy';
+        body = { ...body, action: 'usun_z', listId: bulk.dataset.listId };
+      } else return;
+      btn.disabled = true;
+      const { ok, out } = await post(url, body);
+      btn.disabled = false;
+      if (!ok) return say(out.error ?? 'Nie udało się zapisać.', false);
+      say(`Gotowe. Zmieniono: ${out.changed ?? 0}. Odświeżam.`, true);
+      setTimeout(() => location.reload(), 900);
+    });
+  });
+
+  // ---------- Nagłówek tabeli: filtry, kolumny ----------
+  initHeaderFilters('filtry');
+  initColumns({ tableId: 'tbl', storageKey: 'panel-kontakty', defaultHidden: ['telefon', 'miasto', 'dodano'] });
+
+  // ---------- Szybka edycja i usuwanie w wierszu ----------
+  const tbl = document.getElementById('tbl') as HTMLTableElement;
+  const cats = JSON.parse(tbl.dataset.cats || '[]') as { value: string; label: string }[];
+  const catLabel = (v: string) => cats.find((c) => c.value === v)?.label ?? v;
+  const saved = new Map<string, { kontakt: string; kat: string; akcje: string }>();
+
+  const openEdit = (tr: HTMLTableRowElement) => {
+    const id = tr.dataset.id!;
+    const k = tr.querySelector('.c-kontakt') as HTMLElement;
+    const kat = tr.querySelector('.c-kat') as HTMLElement;
+    const akcje = tr.querySelector('.c-akcje') as HTMLElement;
+    saved.set(id, { kontakt: k.innerHTML, kat: kat.innerHTML, akcje: akcje.innerHTML });
+    k.innerHTML = `
+      <input class="p-input sm" data-f="name" placeholder="imię i nazwisko" value="${esc(tr.dataset.name || '')}" />
+      <input class="p-input sm" data-f="email" type="email" placeholder="e-mail" value="${esc(tr.dataset.email || '')}" />
+      <input class="p-input sm" data-f="company" placeholder="firma" value="${esc(tr.dataset.company || '')}" />`;
+    kat.innerHTML = `<select class="p-select sm" data-f="category">${cats
+      .map((c) => `<option value="${c.value}"${c.value === tr.dataset.category ? ' selected' : ''}>${esc(c.label)}</option>`)
+      .join('')}</select>`;
+    akcje.innerHTML = `<button type="button" class="p-btn sm" data-row="save">Zapisz</button>
+      <button type="button" class="p-link" data-row="cancel">Anuluj</button><span class="small row-msg"></span>`;
+    (k.querySelector('[data-f="email"]') as HTMLInputElement).focus();
+    tr.classList.add('is-editing');
+  };
+  const closeEdit = (tr: HTMLTableRowElement) => {
+    const prev = saved.get(tr.dataset.id!);
+    if (!prev) return;
+    (tr.querySelector('.c-kontakt') as HTMLElement).innerHTML = prev.kontakt;
+    (tr.querySelector('.c-kat') as HTMLElement).innerHTML = prev.kat;
+    (tr.querySelector('.c-akcje') as HTMLElement).innerHTML = prev.akcje;
+    saved.delete(tr.dataset.id!);
+    tr.classList.remove('is-editing');
+  };
+  const saveEdit = async (tr: HTMLTableRowElement, btn: HTMLButtonElement) => {
+    const id = tr.dataset.id!;
+    const val = (f: string) => (tr.querySelector(`[data-f="${f}"]`) as HTMLInputElement | HTMLSelectElement).value.trim();
+    const rowMsg = tr.querySelector('.row-msg') as HTMLElement;
+    const name = val('name');
+    const email = val('email').toLowerCase();
+    const company = val('company');
+    const category = val('category');
+    if (!email) {
+      rowMsg.textContent = ' Podaj e-mail.';
+      return;
+    }
+    btn.disabled = true;
+    const patch: Body = {};
+    if (name !== (tr.dataset.name || '')) patch.name = name;
+    if (company !== (tr.dataset.company || '')) patch.company = company;
+    if (email !== tr.dataset.email) patch.email = email;
+    if (Object.keys(patch).length) {
+      const r = await send(`/api/panel/kontakty/${id}`, 'PATCH', patch);
+      if (!r.ok) {
+        btn.disabled = false;
+        rowMsg.textContent = ` ${r.out.error ?? 'Nie udało się zapisać.'}`;
+        return;
+      }
+      tr.dataset.name = name;
+      tr.dataset.email = email;
+      tr.dataset.company = company;
+    }
+    const catChanged = category !== tr.dataset.category;
+    if (catChanged) {
+      const r = await post('/api/panel/kontakty/kategorie', { ids: [id], category });
+      if (!r.ok) {
+        btn.disabled = false;
+        rowMsg.textContent = ` ${r.out.error ?? 'Nie udało się zapisać kategorii.'}`;
+        return;
+      }
+      tr.dataset.category = category;
+    }
+    closeEdit(tr);
+    (tr.querySelector('.v-name') as HTMLElement).textContent = name || '–';
+    (tr.querySelector('.v-email') as HTMLElement).textContent = email;
+    (tr.querySelector('.v-company') as HTMLElement).textContent = company ? ` · ${company}` : '';
+    if (catChanged) (tr.querySelector('.c-kat') as HTMLElement).innerHTML = `<span class="v-cat">${esc(catLabel(category))}</span>`;
+    tr.classList.add('is-saved');
+    setTimeout(() => tr.classList.remove('is-saved'), 1200);
+  };
+  const removeRow = async (tr: HTMLTableRowElement, btn: HTMLButtonElement) => {
+    const email = tr.dataset.email || '';
+    if (!confirm(`Usunąć ${email} z bazy na stałe? Tego nie da się cofnąć.`)) return;
+    btn.disabled = true;
+    const r = await send(`/api/panel/kontakty/${tr.dataset.id}`, 'DELETE');
+    if (!r.ok) {
+      btn.disabled = false;
+      return say(r.out.error ?? 'Nie udało się usunąć.', false);
+    }
+    selected.delete(tr.dataset.id!);
+    tr.remove();
+    refresh();
+    say(`Usunięto ${email}.`, true);
+  };
+
+  tbl.addEventListener('change', (e) => {
+    const t = e.target as HTMLInputElement;
+    if (!t.classList.contains('pick')) return;
+    if (byFilter) {
+      byFilter = false;
+      syncFromDom();
+    } else if (t.checked) selected.add(t.value);
+    else selected.delete(t.value);
+    refresh();
+  });
+  tbl.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-row]');
+    if (!btn) return;
+    const tr = btn.closest('tr') as HTMLTableRowElement;
+    const act = btn.dataset.row;
+    if (act === 'edit') openEdit(tr);
+    else if (act === 'cancel') closeEdit(tr);
+    else if (act === 'save') void saveEdit(tr, btn);
+    else if (act === 'del') void removeRow(tr, btn);
+  });
+  tbl.addEventListener('keydown', (e) => {
+    const tr = (e.target as HTMLElement).closest('tr.is-editing') as HTMLTableRowElement | null;
+    if (!tr) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const save = tr.querySelector<HTMLButtonElement>('button[data-row="save"]');
+      if (save && !save.disabled) void saveEdit(tr, save);
+    } else if (e.key === 'Escape') closeEdit(tr);
+  });
+</script>

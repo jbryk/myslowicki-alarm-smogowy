@@ -1,0 +1,158 @@
+---
+import type { Aktualnosc } from '../../lib/tresci/schema';
+
+// Formularz aktualności (nowa i edycja). Wysyła dane do API jako JSON; zdjęcie idzie jako base64.
+interface Props {
+  tryb: 'nowa' | 'edycja';
+  slug?: string;
+  sha?: string;
+  dane: Aktualnosc;
+  zapisBlokada?: boolean;
+}
+const { tryb, slug = '', sha = '', dane, zapisBlokada = false } = Astro.props;
+---
+
+<form class="p-card post-form" data-tryb={tryb} data-slug={slug} data-sha={sha} novalidate>
+  <div class="p-grid cols-2">
+    <label>
+      <span class="p-label">Tytuł</span>
+      <input class="p-input" name="tytul" value={dane.tytul} maxlength="150" required />
+    </label>
+    <label>
+      <span class="p-label">Data</span>
+      <input class="p-input" type="date" name="data" value={dane.data} required />
+    </label>
+  </div>
+
+  <label>
+    <span class="p-label">Zajawka na kafelku (do 300 znaków, może zostać pusta)</span>
+    <textarea class="p-textarea" name="opis" rows="2" maxlength="300">{dane.opis}</textarea>
+  </label>
+
+  <div class="p-grid cols-2">
+    <label>
+      <span class="p-label">Autor</span>
+      <input class="p-input" name="autor" value={dane.autor} maxlength="100" />
+    </label>
+    <div class="foto">
+      <span class="p-label">Miniatura</span>
+      {dane.obraz && <p class="p-help">Obecne zdjęcie: <code>{dane.obraz}</code></p>}
+      <input type="file" name="zdjecie" accept="image/jpeg,image/png,image/webp" />
+      <p class="p-help">jpg, png lub webp, maks. 2,5 MB. Zdjęcie trafi do katalogu okladki.</p>
+      {dane.obraz && (
+        <label class="check">
+          <input type="checkbox" name="bezObrazu" /> Usuń miniaturę
+        </label>
+      )}
+      <input type="hidden" name="obraz" value={dane.obraz} />
+    </div>
+  </div>
+
+  <label>
+    <span class="p-label">Treść (Markdown: nagłówki ##, pogrubienie **tekst**, listy, linki [tekst](adres))</span>
+    <textarea class="p-textarea mono" name="body" rows="20">{dane.body}</textarea>
+  </label>
+
+  <div class="p-row actions">
+    <button class="p-btn" type="submit" disabled={zapisBlokada}>Zapisz</button>
+    {tryb === 'edycja' && (
+      <button class="p-btn danger" type="button" data-usun disabled={zapisBlokada}>Usuń aktualność</button>
+    )}
+    <span class="msg" role="status" aria-live="polite" />
+  </div>
+</form>
+
+<style>
+  .post-form { display: grid; gap: 1rem; }
+  .foto { display: grid; gap: 0.4rem; align-content: start; }
+  .check { display: flex; align-items: center; gap: 0.4rem; font-size: 0.9rem; }
+  .mono { font-family: ui-monospace, Consolas, monospace; font-size: 0.88rem; }
+  .actions { flex-wrap: wrap; align-items: center; }
+  .msg { font-size: 0.92rem; }
+  .msg.err { color: #9b2c2c; }
+  .msg.ok { color: #1d7a44; }
+  .p-btn.danger { background: #fff; color: #9b2c2c; border: 1px solid #e6b5b5; }
+  .p-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+</style>
+
+<script>
+  // Wysyłka formularza aktualności do API panelu (nowa: POST /aktualnosci/, edycja: POST /aktualnosci/<slug>).
+  const MAX_ZDJECIE = 2.5 * 1024 * 1024;
+
+  const form = document.querySelector<HTMLFormElement>('form.post-form');
+
+  if (form) {
+    const msg = form.querySelector<HTMLElement>('.msg')!;
+    const tryb = form.dataset.tryb;
+    const slug = form.dataset.slug ?? '';
+    const sha = form.dataset.sha ?? '';
+
+    const pokaz = (tekst: string, typ: 'ok' | 'err') => {
+      msg.textContent = tekst;
+      msg.className = `msg ${typ}`;
+    };
+
+    const naBase64 = (plik: File) =>
+      new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(new Error('Nie udało się odczytać zdjęcia.'));
+        reader.readAsDataURL(plik);
+      });
+
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(form);
+      const tekst = (k: string) => String(fd.get(k) ?? '').trim();
+      const dane: Record<string, string> = {
+        tytul: tekst('tytul'),
+        data: tekst('data'),
+        opis: tekst('opis'),
+        autor: tekst('autor'),
+        body: String(fd.get('body') ?? ''),
+        obraz: fd.get('bezObrazu') ? '' : tekst('obraz'),
+      };
+      if (!dane.tytul) return pokaz('Uzupełnij tytuł.', 'err');
+      if (!dane.data) return pokaz('Podaj datę.', 'err');
+      if (!dane.body.trim()) return pokaz('Treść nie może być pusta.', 'err');
+
+      let zdjecie: { nazwa: string; base64: string } | null = null;
+      const plik = fd.get('zdjecie');
+      if (plik instanceof File && plik.size > 0) {
+        if (plik.size > MAX_ZDJECIE) return pokaz('Zdjęcie jest za duże (maks. 2,5 MB).', 'err');
+        zdjecie = { nazwa: plik.name, base64: await naBase64(plik) };
+      }
+
+      const przycisk = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+      przycisk.disabled = true;
+      pokaz('Zapisuję… (zmiana pojawi się na stronie po ok. 2 minutach)', 'ok');
+      try {
+        const url = tryb === 'nowa' ? '/api/panel/strona/aktualnosci/' : `/api/panel/strona/aktualnosci/${encodeURIComponent(slug)}`;
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ dane, zdjecie, sha }),
+        });
+        const j = await res.json().catch(() => ({}));
+        if (!res.ok || !j.ok) throw new Error(j.error || 'Nie udało się zapisać.');
+        const cel = tryb === 'nowa' ? j.slug : slug;
+        window.location.href = `/panel/strona/aktualnosci/${encodeURIComponent(cel)}/?zapisano=1`;
+      } catch (e) {
+        pokaz(e instanceof Error ? e.message : 'Nie udało się zapisać.', 'err');
+        przycisk.disabled = false;
+      }
+    });
+
+    form.querySelector<HTMLButtonElement>('[data-usun]')?.addEventListener('click', async () => {
+      if (!confirm('Usunąć tę aktualność? Zniknie ze strony po publikacji (ok. 2 minuty). Zdjęcie zostanie w repozytorium.')) return;
+      try {
+        const res = await fetch(`/api/panel/strona/aktualnosci/${encodeURIComponent(slug)}`, { method: 'DELETE' });
+        const j = await res.json().catch(() => ({}));
+        if (!res.ok || !j.ok) throw new Error(j.error || 'Nie udało się usunąć.');
+        window.location.href = '/panel/strona/aktualnosci/?usunieto=1';
+      } catch (e) {
+        pokaz(e instanceof Error ? e.message : 'Nie udało się usunąć.', 'err');
+      }
+    });
+  }
+</script>

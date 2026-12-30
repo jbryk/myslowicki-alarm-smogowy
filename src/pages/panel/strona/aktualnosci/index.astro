@@ -1,0 +1,72 @@
+---
+import { getCollection } from 'astro:content';
+import PanelLayout from '../../../../components/panel/PanelLayout.astro';
+import { getUser } from '../../../../lib/panel/auth';
+import { hasToken } from '../../../../lib/tresci/github';
+
+// Lista aktualności. Pozycje pochodzą z ostatniej publikacji strony (ok. 2 min opóźnienia po zapisie).
+export const prerender = false;
+const user = await getUser(Astro.cookies);
+if (!user) return Astro.redirect('/admin/');
+
+const wpisy = (await getCollection('aktualnosci'))
+  .map((p) => ({ id: p.id, tytul: p.data.tytul, data: p.data.data, opis: p.data.opis ?? '' }))
+  .sort((a, b) => b.data.getTime() - a.data.getTime());
+const token = hasToken();
+const zapisano = Astro.url.searchParams.has('zapisano');
+const usunieto = Astro.url.searchParams.has('usunieto');
+const fmt = (d: Date) => d.toLocaleDateString('pl-PL', { day: 'numeric', month: 'long', year: 'numeric' });
+---
+
+<PanelLayout title="Aktualności" user={user} active="aktualnosci">
+  <div class="p-row p-between head">
+    <div>
+      <p class="p-sub">Strona www</p>
+      <h1 class="p-h1">Aktualności</h1>
+      <p class="p-sub">{wpisy.length} wpisów. Zmiany pojawiają się na stronie ok. 2 minuty po zapisaniu.</p>
+    </div>
+    {token && <a class="p-btn" href="/panel/strona/aktualnosci/nowa/">+ Nowa aktualność</a>}
+  </div>
+
+  {!token && (
+    <div class="p-alert err">
+      Edycja z panelu wymaga zmiennej <code>GITHUB_CONTENT_TOKEN</code> w ustawieniach Vercel. Bez niej można tylko przeglądać listę.
+    </div>
+  )}
+  {zapisano && <div class="p-alert ok">Zapisano. Zmiana pojawi się na stronie za ok. 2 minuty.</div>}
+  {usunieto && <div class="p-alert ok">Usunięto. Zniknie ze strony po publikacji (ok. 2 min).</div>}
+
+  <div class="p-card">
+    {
+      wpisy.length === 0 ? (
+        <p class="p-empty">Brak aktualności.</p>
+      ) : (
+        <ul class="list">
+          {wpisy.map((w) => (
+            <li>
+              <div class="meta">
+                <span class="eyebrow-p">{fmt(w.data)}</span>
+                <strong>{w.tytul}</strong>
+                {w.opis && <span class="p-sub">{w.opis}</span>}
+              </div>
+              <div class="links">
+                <a href={`/aktualnosci/${w.id}/`} target="_blank" rel="noopener">Podgląd</a>
+                {token && <a class="p-btn small" href={`/panel/strona/aktualnosci/${w.id}/`}>Edytuj</a>}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )
+    }
+  </div>
+</PanelLayout>
+
+<style>
+  .head { align-items: flex-start; flex-wrap: wrap; gap: 1rem; margin-bottom: 1rem; }
+  .list { list-style: none; margin: 0; padding: 0; }
+  .list li { display: flex; justify-content: space-between; gap: 1rem; align-items: center; padding: 0.8rem 0; border-bottom: 1px solid var(--line, #e5e7eb); flex-wrap: wrap; }
+  .list li:last-child { border-bottom: 0; }
+  .meta { display: grid; gap: 0.15rem; min-width: 0; }
+  .links { display: flex; gap: 0.8rem; align-items: center; }
+  .p-btn.small { padding: 0.4rem 0.8rem; font-size: 0.9rem; }
+</style>

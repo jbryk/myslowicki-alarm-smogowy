@@ -1,0 +1,138 @@
+---
+import PanelLayout from '../../../components/panel/PanelLayout.astro';
+import { getUser } from '../../../lib/panel/auth';
+import { MIGRATION_HINT, withTables } from '../../../lib/wspolne/db-ready';
+import { INQUIRY_STATUSES, INQUIRY_STATUS_LABELS, parseInquiryQuery, type InquiryRow } from '../../../lib/zapytania/model';
+import { countByStatus, countInquiries, listActiveUsers, listInquiries } from '../../../lib/zapytania/store';
+
+// Zapytania z formularza: lista z filtrami. Dane czytamy na serwerze; zmiany idą przez API.
+export const prerender = false;
+const user = await getUser(Astro.cookies);
+if (!user) return Astro.redirect('/admin/');
+
+const query = parseInquiryQuery(Astro.url.searchParams);
+const [lista, licznik, zespol] = await Promise.all([
+  withTables(() => listInquiries(query), [] as InquiryRow[]),
+  withTables(() => countInquiries(query), 0),
+  withTables(() => listActiveUsers(), [] as { id: string; name: string; email: string }[]),
+]);
+const statusy = await withTables(() => countByStatus(), {} as Partial<Record<string, number>>);
+const liczbyStatusow = statusy.value;
+const brakTabel = lista.missing || licznik.missing || statusy.missing;
+
+const fmt = (iso: string) =>
+  new Date(iso).toLocaleString('pl-PL', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Warsaw' });
+const przed = Astro.url.searchParams.get('q') ?? '';
+const statusWybrany = query.status ?? '';
+const wlasciciel = query.ownerId ?? '';
+---
+
+<PanelLayout title="Zapytania" user={user} active="zapytania">
+  <h1 class="p-h1">Zapytania z formularza</h1>
+  <p class="p-sub">Wiadomości z formularza na stronie /kontakt/. Każda trafia też na e-mail do biura.</p>
+
+  {brakTabel && (
+    <section class="p-card">
+      <p>{MIGRATION_HINT}</p>
+    </section>
+  )}
+
+  {
+    !brakTabel && (
+      <>
+        <section class="p-card">
+          <div class="p-row status-bar">
+            <a class:list={['p-btn sm', !statusWybrany && 'primary']} href="/panel/zapytania/">
+              Wszystkie ({Object.values(liczbyStatusow).reduce((a, b) => a + (b ?? 0), 0)})
+            </a>
+            {INQUIRY_STATUSES.map((s) => (
+              <a class:list={['p-btn ghost sm', statusWybrany === s && 'primary']} href={`/panel/zapytania/?status=${s}`}>
+                {INQUIRY_STATUS_LABELS[s]} ({liczbyStatusow[s] ?? 0})
+              </a>
+            ))}
+          </div>
+          <form class="p-grid cols-3 filtry" method="get" action="/panel/zapytania/">
+            <label>
+              <span class="p-label">Szukaj</span>
+              <input class="p-input" type="search" name="q" value={przed} maxlength="120" placeholder="imię, e-mail, treść" />
+            </label>
+            <label>
+              <span class="p-label">Właściciel</span>
+              <select class="p-select" name="owner">
+                <option value="">wszyscy</option>
+                <option value="brak" selected={wlasciciel === 'brak'}>bez właściciela</option>
+                {zespol.value.map((u) => (
+                  <option value={u.id} selected={wlasciciel === u.id}>{u.name || u.email}</option>
+                ))}
+              </select>
+            </label>
+            <input type="hidden" name="status" value={statusWybrany} />
+            <div class="p-row"><button class="p-btn" type="submit">Filtruj</button></div>
+          </form>
+        </section>
+
+        <section class="p-card">
+          <h2 class="h2">Znaleziono: {licznik.value}</h2>
+          {lista.value.length === 0 && <p class="muted">Brak zapytań dla tych filtrów.</p>}
+          {lista.value.length > 0 && (
+            <div class="scroll">
+              <table class="p-table">
+                <thead>
+                  <tr><th>Data</th><th>Od</th><th>Wiadomość</th><th>Status</th><th>Właściciel</th><th>E-mail</th></tr>
+                </thead>
+                <tbody>
+                  {lista.value.map((z) => (
+                    <tr>
+                      <td class="nowrap">{fmt(z.created_at)}</td>
+                      <td><a href={`/panel/zapytania/${z.id}/`}><b>{z.name}</b></a><br /><span class="muted small">{z.email}</span></td>
+                      <td class="tresc">{z.message.length > 160 ? `${z.message.slice(0, 160)}…` : z.message}</td>
+                      <td><span class={`badge ${z.status}`}>{INQUIRY_STATUS_LABELS[z.status]}</span></td>
+                      <td>{z.owner_name ?? '–'}</td>
+                      <td>{z.mail_sent ? <span class="muted small">wysłany</span> : <span class="small blad">nie wysłano</span>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {licznik.value > lista.value.length && (
+            <p class="p-help">
+              Pokazano {lista.value.length} z {licznik.value}. Zawęź filtry, żeby zobaczyć resztę.
+            </p>
+          )}
+        </section>
+      </>
+    )
+  }
+</PanelLayout>
+
+<style>
+  .h2 {
+    font-size: 1rem;
+    margin-bottom: 0.75rem;
+  }
+  .status-bar {
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-bottom: 1rem;
+  }
+  .filtry {
+    align-items: end;
+  }
+  .scroll {
+    overflow-x: auto;
+  }
+  .nowrap {
+    white-space: nowrap;
+  }
+  .tresc {
+    max-width: 36rem;
+    white-space: pre-wrap;
+  }
+  .small {
+    font-size: 0.78rem;
+  }
+  .blad {
+    color: #b3261e;
+  }
+</style>

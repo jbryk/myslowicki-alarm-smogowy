@@ -1,0 +1,162 @@
+---
+import PanelLayout from '../../../components/panel/PanelLayout.astro';
+import { getUser } from '../../../lib/panel/auth';
+import { CATEGORY_LABELS, IMPORT_SOURCES, SOURCE_LABELS } from '../../../lib/kontakty/model';
+import { MAX_IMPORT_CHARS } from '../../../lib/kontakty/parse';
+
+export const prerender = false;
+const user = await getUser(Astro.cookies);
+if (!user) return Astro.redirect('/admin/');
+const isAdmin = user.role === 'admin';
+const maxMb = Math.round(MAX_IMPORT_CHARS / (1024 * 1024));
+---
+
+<PanelLayout title="Import kontaktów" user={user} active="kontakty" wide>
+  <p class="p-row"><a class="p-link" href="/panel/kontakty/">← Wróć do kontaktów</a></p>
+  <h1 class="p-h1">Import kontaktów</h1>
+  <p class="p-sub">Obsługiwane: CSV ogólny (<code>email,name,company,phone,tags</code>), eksport Google Contacts (CSV) i vCard (.vcf). Najpierw podgląd, potem zapis.</p>
+
+  {!isAdmin ? (
+    <p class="p-alert err">Import mogą zrobić tylko administratorzy.</p>
+  ) : (
+    <>
+      <section class="p-card">
+        <div class="p-grid cols-2">
+          <label><span class="p-label">Źródło (wymagane)</span>
+            <select class="p-select" id="source">
+              <option value="">wybierz</option>
+              {IMPORT_SOURCES.map((s) => <option value={s}>{SOURCE_LABELS[s]}</option>)}
+            </select>
+          </label>
+          <label><span class="p-label">Plik (CSV, VCF, TXT, maks. {maxMb} MB)</span>
+            <input class="p-input" type="file" id="file" accept=".csv,.vcf,.txt,text/csv,text/vcard" />
+          </label>
+        </div>
+        <label><span class="p-label">…albo wklej treść pliku</span>
+          <textarea class="p-textarea" id="text" rows="6" placeholder="email,name,company&#10;jan@firma.pl,Jan Kowalski,Firma"></textarea>
+        </label>
+        <p class="p-help">Import nie odwija wypisu ani blokady, nie nadpisuje wypełnionych pól i nie zmienia zatwierdzonych kategorii. Adresy z domeny MAS (myslowicki-alarm-smogowy.pl) trafiają do „Do usunięcia”, bo to zespół, a nie odbiorcy.</p>
+        <div class="p-row">
+          <button class="p-btn ghost" type="button" id="preview">Podgląd</button>
+          <button class="p-btn" type="button" id="save" disabled>Zapisz import</button>
+          <span class="msg muted small" id="msg"></span>
+        </div>
+      </section>
+
+      <section class="p-card" id="result" hidden data-labels={JSON.stringify(CATEGORY_LABELS)}></section>
+    </>
+  )}
+</PanelLayout>
+
+<script>
+  const $ = (id: string) => document.getElementById(id) as HTMLElement;
+  const srcEl = $('source') as HTMLSelectElement | null;
+  if (srcEl) {
+    const fileEl = $('file') as HTMLInputElement;
+    const textEl = $('text') as HTMLTextAreaElement;
+    const saveBtn = $('save') as HTMLButtonElement;
+    const previewBtn = $('preview') as HTMLButtonElement;
+    const msg = $('msg');
+    const result = $('result');
+    const categoryLabels = JSON.parse(result.dataset.labels || '{}') as Record<string, string>;
+    const MAX = 4 * 1024 * 1024;
+    let previewed = '';
+
+    const say = (text: string, ok: boolean) => {
+      msg.textContent = text;
+      msg.className = `msg small ${ok ? 'ok' : 'err'}`;
+    };
+    const payloadKey = () => JSON.stringify([srcEl.value, fileEl.files?.[0]?.name ?? '', textEl.value.length]);
+    const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
+
+    [srcEl, textEl, fileEl].forEach((el) => el.addEventListener('input', () => (saveBtn.disabled = true)));
+    fileEl.addEventListener('change', () => (saveBtn.disabled = true));
+
+    const build = async (action: 'podglad' | 'zapisz') => {
+      const file = fileEl.files?.[0];
+      if (file && file.size > MAX) return { error: 'Plik jest za duży (maks. 4 MB).' };
+      const text = file ? await file.text() : textEl.value;
+      if (!text.trim()) return { error: 'Wybierz plik albo wklej treść.' };
+      if (!srcEl.value) return { error: 'Wybierz źródło importu.' };
+      return {
+        body: {
+          action,
+          text,
+          fileName: file?.name ?? 'wklejone',
+          source: srcEl.value,
+          declaredConsent: false,
+        },
+      };
+    };
+
+    const call = async (action: 'podglad' | 'zapisz') => {
+      const built = await build(action);
+      if ('error' in built) return { ok: false, out: { error: built.error } as Record<string, any> };
+      try {
+        const res = await fetch('/api/panel/kontakty/import', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(built.body),
+        });
+        return { ok: res.ok, out: (await res.json().catch(() => ({}))) as Record<string, any> };
+      } catch {
+        return { ok: false, out: { error: 'Brak połączenia z serwerem. Spróbuj ponownie.' } as Record<string, any> };
+      }
+    };
+
+    const renderPreview = (out: Record<string, any>) => {
+      const r = out.result;
+      const cats = Object.entries(r.by_category as Record<string, number>)
+        .filter(([, n]) => n > 0)
+        .map(([k, n]) => `${categoryLabels[k] ?? k}: ${n}`)
+        .join(' · ');
+      const sample = (r.sample as any[])
+        .map((s) => {
+          const st = { nowy: 'nowy', aktualizacja: 'aktualizacja', wypisany_lub_zablokowany: 'wypisany lub zablokowany' }[s.status as string];
+          return `<tr><td>${esc(s.name ?? '')}</td><td>${esc(s.email)}</td><td>${esc(s.company ?? '')}</td><td>${esc(categoryLabels[s.category_auto as string] ?? '')}</td><td class="small">${esc((s.tags as string[]).join(', '))}</td><td class="small">${st}</td></tr>`;
+        })
+        .join('');
+      const errs = (out.errors as any[] ?? []).map((e) => `<li>wiersz ${e.line}: ${esc(e.reason)}</li>`).join('');
+      result.hidden = false;
+      result.innerHTML = `
+        <h2 class="h2">${r.committed ? 'Zapisano' : 'Podgląd'} (format: ${esc(String(out.format))})</h2>
+        <p>Rekordów w pliku: <b>${r.rows_total}</b> · z błędami: <b>${r.rows_invalid}</b> · unikalnych adresów: <b>${r.rows_unique}</b></p>
+        <p>Nowych: <b>${r.rows_new}</b> · istniejących (uzupełnione puste pola): <b>${r.rows_updated}</b> · wypisanych lub zablokowanych: <b>${r.rows_suppressed}</b></p>
+        <p class="small">Proponowane kategorie: ${esc(cats || 'brak')}. Od razu „Prywatny” lub „Do usunięcia”: ${r.auto_private}. Reszta zostaje „Nieprzypisany” do weryfikacji.</p>
+        ${r.committed ? `<p class="p-alert ok">Import zapisany. Sprawdź kategorie w <a class="p-link" href="/panel/kontakty/weryfikacja/">weryfikacji</a>.</p>` : ''}
+        <div class="scroll"><table class="p-table"><thead><tr><th>Nazwa</th><th>E-mail</th><th>Firma</th><th>Propozycja</th><th>Etykiety</th><th>Status</th></tr></thead><tbody>${sample}</tbody></table></div>
+        ${errs ? `<details><summary>Błędy w pliku (pierwsze ${(out.errors as any[]).length})</summary><ul class="small">${errs}</ul></details>` : ''}
+      `;
+    };
+
+    previewBtn.addEventListener('click', async () => {
+      previewBtn.disabled = true;
+      say('Sprawdzam plik…', true);
+      const { ok, out } = await call('podglad');
+      previewBtn.disabled = false;
+      if (!ok) {
+        saveBtn.disabled = true;
+        result.hidden = true;
+        return say(out.error ?? 'Nie udało się przeczytać pliku.', false);
+      }
+      renderPreview(out);
+      previewed = payloadKey();
+      saveBtn.disabled = false;
+      say('Sprawdź podgląd i zapisz, jeśli wszystko się zgadza.', true);
+    });
+
+    saveBtn.addEventListener('click', async () => {
+      if (previewed !== payloadKey()) return say('Dane się zmieniły. Zrób podgląd jeszcze raz.', false);
+      if (!confirm('Zapisać import do bazy kontaktów?')) return;
+      saveBtn.disabled = true;
+      say('Zapisuję…', true);
+      const { ok, out } = await call('zapisz');
+      if (!ok) {
+        saveBtn.disabled = false;
+        return say(out.error ?? 'Nie udało się zapisać.', false);
+      }
+      renderPreview(out);
+      say('Gotowe.', true);
+    });
+  }
+</script>

@@ -10,6 +10,8 @@ export default defineConfig({
   site: 'https://myslowicki-alarm-smogowy.pl',
   output: 'static',
   build: { format: 'directory' },
+  // Wbudowana ochrona Astro wyłączona: własną wersję (src/middleware.ts) wyjątki wypisu i webhooka.
+  security: { checkOrigin: false },
   adapter: vercel(),
   integrations: [react()],
 });

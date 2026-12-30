@@ -1,0 +1,100 @@
+---
+import PanelLayout from '../../../components/panel/PanelLayout.astro';
+import { getUser } from '../../../lib/panel/auth';
+import { MIGRATION_HINT, withTables } from '../../../lib/wspolne/db-ready';
+import { listLists, type ContactListRow } from '../../../lib/kontakty/store';
+
+// Listy zapisane kontaktów. Lista działa jako filtr w kontaktach i przy wyborze odbiorców kampanii.
+export const prerender = false;
+const user = await getUser(Astro.cookies);
+if (!user) return Astro.redirect('/admin/');
+const isAdmin = user.role === 'admin';
+const { value: lists, missing } = await withTables<ContactListRow[]>(() => listLists(), []);
+---
+
+<PanelLayout title="Listy kontaktów" user={user} active="kontakty">
+  <p class="p-row"><a class="p-link" href="/panel/kontakty/">← Wróć do kontaktów</a></p>
+  <h1 class="p-h1">Listy kontaktów</h1>
+  <p class="p-sub">Zapisane zestawy adresów. Dodaj kontakty do listy z tabeli kontaktów albo z kroku „Odbiorcy” kampanii.</p>
+
+  {missing && <div class="p-alert err">{MIGRATION_HINT}</div>}
+
+  <section class="p-card">
+    <div class="p-row">
+      <input class="p-input" id="new-name" maxlength="120" placeholder="Nazwa nowej listy" />
+      <button class="p-btn" type="button" id="create">Utwórz listę</button>
+    </div>
+    <p class="msg small" id="msg"></p>
+  </section>
+
+  <section class="p-card">
+    <h2 class="h2">Listy ({lists.length})</h2>
+    {lists.length === 0 ? (
+      <p class="p-empty">Brak list. Utwórz pierwszą powyżej.</p>
+    ) : (
+      <div class="scroll">
+        <table class="p-table">
+          <thead><tr><th>Nazwa</th><th>Kontaktów</th><th>Utworzono</th><th></th></tr></thead>
+          <tbody>
+            {lists.map((l) => (
+              <tr data-id={l.id}>
+                <td>
+                  {isAdmin ? <input class="p-input name-input" value={l.name} maxlength="120" aria-label="Nazwa listy" /> : <b>{l.name}</b>}
+                </td>
+                <td class="num">{l.members}</td>
+                <td class="small">{l.created_at.slice(0, 10)}</td>
+                <td class="p-row">
+                  <a class="p-link" href={`/panel/kontakty/?lista=${l.id}`}>Pokaż kontakty</a>
+                  {isAdmin && <button class="p-btn ghost sm" type="button" data-rename>Zmień nazwę</button>}
+                  {isAdmin && <button class="p-btn danger sm" type="button" data-delete>Usuń listę</button>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    )}
+    {!isAdmin && <p class="p-help">Zmieniać nazwę i usuwać listy może administrator.</p>}
+  </section>
+</PanelLayout>
+
+<script>
+  const post = async (body: Record<string, unknown>) => {
+    try {
+      const res = await fetch('/api/panel/kontakty/listy', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      return { ok: res.ok, out: (await res.json().catch(() => ({}))) as Record<string, any> };
+    } catch {
+      return { ok: false, out: { error: 'Brak połączenia z serwerem. Spróbuj ponownie.' } as Record<string, any> };
+    }
+  };
+  const msg = document.getElementById('msg') as HTMLElement;
+  const say = (text: string, ok: boolean) => {
+    msg.textContent = text;
+    msg.className = `msg small ${ok ? 'ok' : 'err'}`;
+  };
+
+  document.getElementById('create')?.addEventListener('click', async () => {
+    const name = (document.getElementById('new-name') as HTMLInputElement).value.trim();
+    if (!name) return say('Podaj nazwę listy.', false);
+    const { ok, out } = await post({ action: 'utworz', name });
+    if (!ok) return say(out.error ?? 'Nie udało się utworzyć listy.', false);
+    location.reload();
+  });
+
+  document.querySelectorAll<HTMLTableRowElement>('tr[data-id]').forEach((row) => {
+    const listId = row.dataset.id!;
+    row.querySelector('[data-rename]')?.addEventListener('click', async () => {
+      const name = (row.querySelector('.name-input') as HTMLInputElement).value.trim();
+      if (!name) return say('Nazwa nie może być pusta.', false);
+      const { ok, out } = await post({ action: 'zmien_nazwe', listId, name });
+      say(ok ? 'Zapisano nazwę.' : out.error ?? 'Błąd zapisu.', ok);
+    });
+    row.querySelector('[data-delete]')?.addEventListener('click', async () => {
+      const name = (row.querySelector('.name-input') as HTMLInputElement).value;
+      if (!confirm(`Usunąć listę „${name}”? Kontakty zostaną w bazie, zniknie tylko zestaw.`)) return;
+      const { ok, out } = await post({ action: 'usun', listId });
+      if (!ok) return say(out.error ?? 'Błąd usuwania.', false);
+      location.reload();
+    });
+  });
+</script>

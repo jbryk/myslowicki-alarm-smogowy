@@ -1,0 +1,65 @@
+---
+import { verifyUnsubToken } from '../../lib/wspolne/unsub-token';
+
+// Strona wypisu z wiadomości handlowych. Bez layoutu i bez analityki.
+export const prerender = false;
+Astro.response.headers.set('X-Robots-Tag', 'noindex, nofollow');
+Astro.response.headers.set('Referrer-Policy', 'no-referrer');
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+
+const token = Astro.params.token ?? '';
+let validToken = false;
+try {
+  validToken = verifyUnsubToken(token) !== null;
+} catch {
+  validToken = false;
+}
+
+const wypisano = Astro.url.searchParams.get('wypisano') === '1';
+const blad = Astro.url.searchParams.get('blad') === '1';
+---
+<!doctype html>
+<html lang="pl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Wypis z wiadomości – Mysłowicki Alarm Smogowy</title>
+    <style>
+      body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Arial, sans-serif; color: #10314F; background: #f4f7f8; }
+      main { max-width: 540px; margin: 12vh auto; padding: 32px; background: #fff; border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+      h1 { font-size: 22px; margin: 0 0 16px; }
+      p { margin: 0 0 16px; }
+      button { font: inherit; font-weight: 600; padding: 12px 20px; border: 0; border-radius: 8px; background: #10314F; color: #fff; cursor: pointer; }
+      .ok { color: #1d6b3a; }
+      .err { color: #9b2c2c; }
+      .small { color: #5b6b78; font-size: 14px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      {!validToken ? (
+        <>
+          <h1>Link jest nieprawidłowy</h1>
+          <p>Ten link wypisu nie działa. Jeśli nadal dostajesz wiadomości, napisz do nas: <a href="mailto:kontakt@myslowicki-alarm-smogowy.pl">kontakt@myslowicki-alarm-smogowy.pl</a>.</p>
+        </>
+      ) : wypisano ? (
+        <>
+          <h1 class="ok">Wypisano</h1>
+          <p>Nie będziemy wysyłać na ten adres wiadomości handlowych.</p>
+          <p class="small">Wiadomości związane z trwającą sprawą (np. odpowiedzi na zapytania) mogą dalej przychodzić.</p>
+        </>
+      ) : (
+        <>
+          <h1>Wypis z wiadomości handlowych</h1>
+          {blad && <p class="err">Nie udało się zapisać zmiany. Spróbuj ponownie.</p>}
+          <p>Kliknij przycisk, a przestaniemy wysyłać na ten adres informacje handlowe z Mysłowickiego Alarmu Smogowego.</p>
+          <form method="post" action={`/api/wypis/${token}/`}>
+            <button type="submit">Wypisz mnie</button>
+          </form>
+        </>
+      )}
+    </main>
+  </body>
+</html>

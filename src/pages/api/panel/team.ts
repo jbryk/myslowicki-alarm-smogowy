@@ -6,6 +6,7 @@ import { sendPasswordLink } from '../../../lib/panel/logowanie';
 // Zespół: administrator dodaje, edytuje (także e-mail i rolę), wyłącza i usuwa osoby; każdy edytuje swój profil.
 export const prerender = false;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const activeAdmins = async (exceptId: string) =>
   (await one<{ n: number }>(`select count(*)::int as n from users where role = 'admin' and active and id <> $1`, [exceptId]))?.n ?? 0;
@@ -17,6 +18,9 @@ export const POST: APIRoute = async (ctx) => {
   const p = await ctx.request.json().catch(() => ({}));
   const s = (k: string, max: number) => String(p[k] ?? '').trim().slice(0, max);
   const id = s('id', 36);
+  // Akcje na istniejącej osobie wymagają poprawnego identyfikatora (bez tego zapytanie do bazy kończyłoby się błędem 500).
+  if (id && !UUID.test(id)) return json({ error: 'Nieprawidłowy identyfikator osoby.' }, 400);
+  if ((p.action === 'reset' || p.action === 'delete') && !UUID.test(id)) return json({ error: 'Nieprawidłowy identyfikator osoby.' }, 400);
   const isSelf = id === user.id;
   const isAdmin = user.role === 'admin';
   if (!isSelf && !isAdmin) return json({ error: 'Tylko administrator może zmieniać dane innych osób.' }, 403);

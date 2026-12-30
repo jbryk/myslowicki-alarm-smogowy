@@ -1,0 +1,204 @@
+---
+import PanelLayout from '../../../components/panel/PanelLayout.astro';
+import { getUser } from '../../../lib/panel/auth';
+import { q } from '../../../lib/panel/db';
+import { CATEGORY_LABELS, CONTACT_CATEGORIES, SKIP_REASON_LABELS, SOURCE_LABELS, marketabilityReason } from '../../../lib/kontakty/model';
+import { consentHistory, getKontakt, listLists } from '../../../lib/kontakty/store';
+
+export const prerender = false;
+const user = await getUser(Astro.cookies);
+if (!user) return Astro.redirect('/admin/');
+const isAdmin = user.role === 'admin';
+const id = Astro.params.id ?? '';
+if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return Astro.redirect('/panel/kontakty/');
+const contact = await getKontakt(id);
+if (!contact) return Astro.redirect('/panel/kontakty/');
+
+const [history, lists, memberOf] = await Promise.all([
+  consentHistory(contact.email),
+  listLists(),
+  q<{ id: string; name: string }>(
+    `select l.id, l.name from contact_list_members m join contact_lists l on l.id = m.list_id
+      where m.contact_id = $1 order by l.name`,
+    [id],
+  ),
+]);
+const reason = marketabilityReason(contact);
+const memberIds = new Set(memberOf.map((l) => l.id));
+const availableLists = lists.filter((l) => !memberIds.has(l.id));
+const blocked = Boolean(contact.unsubscribed_at || contact.suppressed_reason);
+const blockLabel = contact.unsubscribed_at ? 'wypisany' : contact.suppressed_reason ? `zablokowany (${contact.suppressed_reason})` : '';
+---
+
+<PanelLayout title={contact.name || contact.email} user={user} active="kontakty">
+  <p class="p-row"><a class="p-link" href="/panel/kontakty/">← Wróć do listy</a></p>
+  <h1 class="p-h1">{contact.name || contact.email}</h1>
+  <p class="p-sub">{contact.email}{contact.company ? ` · ${contact.company}` : ''}</p>
+  <p class="p-row">
+    <span class="badge">{CATEGORY_LABELS[contact.category]}</span>
+    {blockLabel && <span class="badge">{blockLabel}</span>}
+    <span class="muted small">{reason ? `Nie wyślemy: ${SKIP_REASON_LABELS[reason]}` : 'Można wysłać (po potwierdzeniu kampanii)'}</span>
+  </p>
+
+  <section class="p-card" id="dane" data-id={contact.id}>
+    <h2 class="h2">Dane</h2>
+    <div class="p-grid cols-2">
+      <label><span class="p-label">E-mail</span><input class="p-input" name="email" type="email" value={contact.email} disabled={blocked} /></label>
+      <label><span class="p-label">Imię i nazwisko</span><input class="p-input" name="name" value={contact.name ?? ''} /></label>
+      <label><span class="p-label">Firma</span><input class="p-input" name="company" value={contact.company ?? ''} /></label>
+      <label><span class="p-label">Stanowisko</span><input class="p-input" name="position" value={contact.position ?? ''} /></label>
+      <label><span class="p-label">Telefon</span><input class="p-input" name="phone" value={contact.phone ?? ''} /></label>
+      <label><span class="p-label">Miasto</span><input class="p-input" name="city" value={contact.city ?? ''} /></label>
+      <label><span class="p-label">Etykiety (oddzielone „;”)</span><input class="p-input" name="tags" value={contact.tags.join('; ')} /></label>
+    </div>
+    <label><span class="p-label">Notatka</span><textarea class="p-textarea" name="notes" rows="3">{contact.notes ?? ''}</textarea></label>
+    <div class="p-row">
+      <button class="p-btn" type="button" id="save-dane">Zapisz dane</button>
+      {isAdmin && <button class="p-btn danger sm" type="button" id="del-kontakt" data-email={contact.email}>Usuń kontakt</button>}
+      <span class="msg muted small" id="msg-dane"></span>
+    </div>
+    <p class="p-help">Źródło: {SOURCE_LABELS[contact.source]}{contact.source_detail ? ` (${contact.source_detail})` : ''}. Dodano: {contact.created_at.slice(0, 10)}.</p>
+  </section>
+
+  <section class="p-card" id="kategoria" data-id={contact.id}>
+    <h2 class="h2">Kategoria</h2>
+    <p class="muted small">Propozycja z reguł: <b>{contact.category_auto ? CATEGORY_LABELS[contact.category_auto] : 'brak'}</b>{contact.verified_at ? ` · zatwierdzono ${contact.verified_at.slice(0, 10)}` : ' · niezweryfikowany'}</p>
+    <div class="p-row">
+      <select class="p-select" id="cat-select">
+        {CONTACT_CATEGORIES.map((c) => <option value={c} selected={c === contact.category}>{CATEGORY_LABELS[c]}</option>)}
+      </select>
+      <button class="p-btn sm" type="button" id="cat-save">Zapisz kategorię</button>
+      <button class="p-btn ghost sm" type="button" id="cat-accept">Zatwierdź obecną lub propozycję</button>
+    </div>
+    <span class="msg muted small" id="msg-kat"></span>
+  </section>
+
+  <section class="p-card" id="wypis">
+    <h2 class="h2">Wypis i zdarzenia</h2>
+    {blocked ? (
+      <p class="p-alert err">
+        {contact.unsubscribed_at
+          ? `Wypisany ${contact.unsubscribed_at.slice(0, 10)}. Nie dostanie kolejnych wysyłek.`
+          : `Zablokowany (${contact.suppressed_reason}) ${contact.suppressed_at?.slice(0, 10) ?? ''}. Nie dostanie kolejnych wysyłek.`}
+      </p>
+    ) : (
+      <p class="muted small">Adres nie jest wypisany. Wypis działa sam: link w każdej wysyłce.</p>
+    )}
+    <h3 class="h3">Historia zdarzeń</h3>
+    {history.length ? (
+      <div class="scroll">
+        <table class="p-table">
+          <thead><tr><th>Kiedy</th><th>Zdarzenie</th><th>Źródło</th><th>Szczegóły</th><th>Przez</th></tr></thead>
+          <tbody>
+            {history.map((h) => (
+              <tr>
+                <td class="small">{h.at.slice(0, 16).replace('T', ' ')}</td>
+                <td>{h.event}</td>
+                <td class="small">{h.source ?? ''}</td>
+                <td class="small muted">{h.detail ?? ''}</td>
+                <td class="small">{h.actor ?? 'system'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    ) : (
+      <p class="muted small">Brak zdarzeń.</p>
+    )}
+  </section>
+
+  <section class="p-card" id="listy" data-id={contact.id}>
+    <h2 class="h2">Listy</h2>
+    <p class="p-row">
+      {memberOf.length ? memberOf.map((l) => (
+        <span class="badge">{l.name} <button type="button" class="p-link" data-remove={l.id} aria-label={`Usuń z listy ${l.name}`}>usuń</button></span>
+      )) : <span class="muted small">Brak list.</span>}
+    </p>
+    {availableLists.length > 0 && (
+      <div class="p-row">
+        <select class="p-select" id="list-select">
+          {availableLists.map((l) => <option value={l.id}>{l.name}</option>)}
+        </select>
+        <button class="p-btn ghost sm" type="button" id="list-add">Dodaj do listy</button>
+      </div>
+    )}
+    <span class="msg muted small" id="msg-listy"></span>
+  </section>
+</PanelLayout>
+
+<script>
+  const id = (document.getElementById('dane') as HTMLElement).dataset.id!;
+  const post = async (url: string, body: Record<string, unknown>) => {
+    try {
+      const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      return { ok: res.ok, out: (await res.json().catch(() => ({}))) as Record<string, any> };
+    } catch {
+      return { ok: false, out: { error: 'Brak połączenia z serwerem. Spróbuj ponownie.' } as Record<string, any> };
+    }
+  };
+  const show = (sel: string, text: string, ok: boolean) => {
+    const el = document.getElementById(sel)!;
+    el.textContent = text;
+    el.className = `msg small ${ok ? 'ok' : 'err'}`;
+  };
+  const reloadSoon = () => setTimeout(() => location.reload(), 700);
+
+  document.getElementById('save-dane')?.addEventListener('click', async () => {
+    const body: Record<string, unknown> = {};
+    document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('#dane [name]:not(:disabled)').forEach((el) => {
+      body[el.name] = el.name === 'tags' ? el.value.split(/[;|]/).map((s) => s.trim()).filter(Boolean) : el.value.trim();
+    });
+    try {
+      const res = await fetch(`/api/panel/kontakty/${id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      const out = (await res.json().catch(() => ({}))) as Record<string, any>;
+      show('msg-dane', res.ok ? 'Zapisano.' : out.error ?? 'Nie udało się zapisać.', res.ok);
+      if (res.ok) reloadSoon();
+    } catch {
+      show('msg-dane', 'Brak połączenia z serwerem. Spróbuj ponownie.', false);
+    }
+  });
+
+  document.getElementById('del-kontakt')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    if (!confirm(`Usunąć ${btn.dataset.email} z bazy na stałe? Tego nie da się cofnąć.`)) return;
+    btn.disabled = true;
+    try {
+      const res = await fetch(`/api/panel/kontakty/${id}`, { method: 'DELETE' });
+      const out = (await res.json().catch(() => ({}))) as Record<string, any>;
+      if (res.ok) location.href = '/panel/kontakty/';
+      else {
+        btn.disabled = false;
+        show('msg-dane', out.error ?? 'Nie udało się usunąć.', false);
+      }
+    } catch {
+      btn.disabled = false;
+      show('msg-dane', 'Brak połączenia z serwerem. Spróbuj ponownie.', false);
+    }
+  });
+
+  document.getElementById('cat-save')?.addEventListener('click', async () => {
+    const category = (document.getElementById('cat-select') as HTMLSelectElement).value;
+    const { ok, out } = await post('/api/panel/kontakty/kategorie', { ids: [id], category });
+    show('msg-kat', ok ? 'Zapisano kategorię.' : out.error ?? 'Błąd zapisu.', ok);
+    if (ok) reloadSoon();
+  });
+  document.getElementById('cat-accept')?.addEventListener('click', async () => {
+    const { ok, out } = await post('/api/panel/kontakty/kategorie', { ids: [id], accept: true });
+    show('msg-kat', ok ? 'Zatwierdzono.' : out.error ?? 'Błąd zapisu.', ok);
+    if (ok) reloadSoon();
+  });
+
+  document.getElementById('list-add')?.addEventListener('click', async () => {
+    const listId = (document.getElementById('list-select') as HTMLSelectElement).value;
+    const { ok, out } = await post('/api/panel/kontakty/listy', { action: 'dodaj', listId, ids: [id] });
+    show('msg-listy', ok ? 'Dodano.' : out.error ?? 'Błąd zapisu.', ok);
+    if (ok) reloadSoon();
+  });
+  document.querySelectorAll<HTMLButtonElement>('button[data-remove]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const { ok, out } = await post('/api/panel/kontakty/listy', { action: 'usun_z', listId: btn.dataset.remove, ids: [id] });
+      show('msg-listy', ok ? 'Usunięto z listy.' : out.error ?? 'Błąd zapisu.', ok);
+      if (ok) reloadSoon();
+    });
+  });
+</script>

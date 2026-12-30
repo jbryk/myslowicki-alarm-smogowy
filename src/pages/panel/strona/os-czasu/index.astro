@@ -1,0 +1,205 @@
+---
+import PanelLayout from '../../../../components/panel/PanelLayout.astro';
+import { getUser } from '../../../../lib/panel/auth';
+import { GitHubError, hasToken, readFile } from '../../../../lib/tresci/github';
+import { KATEGORIE, OS_CZASU_PLIK, walidujOsCzasu, type Wydarzenie } from '../../../../lib/tresci/schema';
+
+// Edytor osi czasu: lista wydarzeń z pliku src/data/timeline.json (najnowsza wersja z repozytorium).
+export const prerender = false;
+const user = await getUser(Astro.cookies);
+if (!user) return Astro.redirect('/admin/');
+
+const token = hasToken();
+let plik: { text: string; sha: string } | null = null;
+let blad = '';
+let wydarzenia: Wydarzenie[] = [];
+if (token) {
+  try {
+    plik = await readFile(OS_CZASU_PLIK);
+    if (plik) {
+      const dane = walidujOsCzasu(JSON.parse(plik.text));
+      if (dane.value) wydarzenia = dane.value;
+      else blad = `Plik osi czasu ma błędy: ${dane.errors.join(' ')}`;
+    } else blad = 'Nie znaleziono pliku osi czasu w repozytorium.';
+  } catch (e) {
+    blad = e instanceof GitHubError || e instanceof Error ? e.message : 'Nie udało się wczytać osi czasu.';
+  }
+}
+const zapisano = Astro.url.searchParams.has('zapisano');
+// JSON w znaczniku script: znak „<” zamieniamy na kod uniwersalny, żeby tekst nie zamknął znacznika.
+const daneJson = JSON.stringify({ wydarzenia, sha: plik?.sha ?? '' }).replace(/</g, '\\u003c');
+---
+
+<PanelLayout title="Oś czasu" user={user} active="os-czasu">
+  <p class="p-sub">Strona www</p>
+  <h1 class="p-h1">Oś czasu</h1>
+  <p class="p-sub">
+    Kolejność na liście to kolejność na stronie. <a href="/historia/" target="_blank" rel="noopener">Podgląd strony historii</a>. Zapis publikuje całą listę naraz.
+  </p>
+
+  {!token && <div class="p-alert err">Edycja wymaga zmiennej <code>GITHUB_CONTENT_TOKEN</code> w ustawieniach Vercel.</div>}
+  {blad && <div class="p-alert err">{blad}</div>}
+  {zapisano && <div class="p-alert ok">Zapisano. Zmiana pojawi się na stronie za ok. 2 minuty.</div>}
+
+  {
+    token && plik && !blad && (
+      <section class="p-card editor">
+        <div class="p-row p-between top">
+          <span class="p-sub" data-licznik>{wydarzenia.length} wydarzeń</span>
+          <div class="p-row">
+            <button class="p-btn ghost" type="button" data-dodaj>+ Dodaj wydarzenie</button>
+            <button class="p-btn" type="button" data-zapisz>Zapisz oś czasu</button>
+          </div>
+        </div>
+        <p class="msg" role="status" aria-live="polite" data-msg />
+        <ol class="lista" data-lista />
+      </section>
+    )
+  }
+
+  <script id="os-czasu-dane" type="application/json" set:html={daneJson}></script>
+  <script define:vars={{ kategorie: [...KATEGORIE] }}>
+    // Edytor osi czasu: lista w pamięci przeglądarki, zapis całej listy przez API (sprawdzenie sha chroni przed nadpisaniem).
+    const dane = JSON.parse(document.getElementById('os-czasu-dane').textContent || '{}');
+    const lista = document.querySelector('[data-lista]');
+    if (lista) {
+      let wydarzenia = dane.wydarzenia || [];
+      let sha = dane.sha || '';
+      const msg = document.querySelector('[data-msg]');
+      const licznik = document.querySelector('[data-licznik]');
+      const pokaz = (tekst, typ) => {
+        msg.textContent = tekst;
+        msg.className = 'msg ' + (typ || '');
+      };
+      const nowy = () => ({ rok: String(new Date().getFullYear()), data: '', tytul: '', opis: '', kat: kategorie[0], kamien: false });
+
+      const pole = (w, klucz, etykieta, typ = 'input', opcje = {}) => {
+        const label = document.createElement('label');
+        const span = document.createElement('span');
+        span.className = 'p-label';
+        span.textContent = etykieta;
+        const el = document.createElement(typ === 'textarea' ? 'textarea' : typ === 'select' ? 'select' : 'input');
+        el.className = typ === 'textarea' ? 'p-textarea' : 'p-input';
+        if (typ === 'select') {
+          kategorie.forEach((k) => {
+            const o = document.createElement('option');
+            o.value = k;
+            o.textContent = k;
+            if (k === w[klucz]) o.selected = true;
+            el.appendChild(o);
+          });
+        } else {
+          el.value = w[klucz] ?? '';
+        }
+        if (typ === 'textarea') el.rows = 2;
+        if (opcje.maxlength) el.maxLength = opcje.maxlength;
+        el.addEventListener('input', () => { w[klucz] = el.value; });
+        el.addEventListener('change', () => { w[klucz] = el.value; });
+        label.append(span, el);
+        return label;
+      };
+
+      const render = () => {
+        lista.textContent = '';
+        licznik.textContent = wydarzenia.length + ' wydarzeń';
+        wydarzenia.forEach((w, i) => {
+          const li = document.createElement('li');
+          li.className = 'wpis';
+
+          const naglowek = document.createElement('div');
+          naglowek.className = 'wpis-top';
+          const nr = document.createElement('strong');
+          nr.textContent = (i + 1) + '. ' + (w.tytul || '(bez tytułu)');
+
+          const przyciski = document.createElement('div');
+          przyciski.className = 'p-row';
+          const przycisk = (tekst, fn, disabled) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'p-btn ghost small';
+            b.textContent = tekst;
+            b.disabled = !!disabled;
+            b.addEventListener('click', fn);
+            return b;
+          };
+          przyciski.append(
+            przycisk('↑', () => { [wydarzenia[i - 1], wydarzenia[i]] = [wydarzenia[i], wydarzenia[i - 1]]; render(); }, i === 0),
+            przycisk('↓', () => { [wydarzenia[i + 1], wydarzenia[i]] = [wydarzenia[i], wydarzenia[i + 1]]; render(); }, i === wydarzenia.length - 1),
+            przycisk('Usuń', () => {
+              if (!confirm('Usunąć wydarzenie „' + (w.tytul || '') + '”?')) return;
+              wydarzenia.splice(i, 1);
+              render();
+            }),
+          );
+          naglowek.append(nr, przyciski);
+
+          const siatka = document.createElement('div');
+          siatka.className = 'siatka';
+          siatka.append(
+            pole(w, 'rok', 'Rok (cztery cyfry)', 'input', { maxlength: 4 }),
+            pole(w, 'data', 'Data tekstem, np. „10 stycznia 2017”', 'input', { maxlength: 80 }),
+            pole(w, 'kat', 'Kategoria', 'select'),
+          );
+          const tytul = pole(w, 'tytul', 'Tytuł', 'input', { maxlength: 150 });
+          const opis = pole(w, 'opis', 'Opis (do 800 znaków)', 'textarea', { maxlength: 800 });
+          const kamien = document.createElement('label');
+          kamien.className = 'check';
+          const cb = document.createElement('input');
+          cb.type = 'checkbox';
+          cb.checked = !!w.kamien;
+          cb.addEventListener('change', () => { w.kamien = cb.checked; });
+          kamien.append(cb, document.createTextNode(' Kamień milowy (wyróżniony na stronie głównej)'));
+
+          li.append(naglowek, siatka, tytul, opis, kamien);
+          lista.appendChild(li);
+        });
+      };
+
+      document.querySelector('[data-dodaj]').addEventListener('click', () => {
+        wydarzenia.push(nowy());
+        render();
+        lista.lastElementChild?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+
+      document.querySelector('[data-zapisz]').addEventListener('click', async (ev) => {
+        const przycisk = ev.currentTarget;
+        przycisk.disabled = true;
+        pokaz('Zapisuję…', '');
+        try {
+          const res = await fetch('/api/panel/strona/os-czasu', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ sha, wydarzenia }),
+          });
+          const j = await res.json().catch(() => ({}));
+          if (!res.ok || !j.ok) throw new Error(j.error || 'Nie udało się zapisać osi czasu.');
+          window.location.href = '/panel/strona/os-czasu/?zapisano=1';
+        } catch (e) {
+          pokaz(e instanceof Error ? e.message : 'Nie udało się zapisać.', 'err');
+          przycisk.disabled = false;
+        }
+      });
+
+      render();
+    }
+  </script>
+</PanelLayout>
+
+<style>
+  .editor { display: grid; gap: 0.8rem; }
+  .top { flex-wrap: wrap; gap: 0.6rem; }
+  .msg { min-height: 1.2em; margin: 0; font-size: 0.92rem; }
+  .msg.err { color: #9b2c2c; }
+  .msg.ok { color: #1d7a44; }
+  .lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.8rem; }
+  .wpis { border: 1px solid var(--line, #e5e7eb); border-radius: 12px; padding: 0.9rem; display: grid; gap: 0.6rem; background: #fff; }
+  .wpis-top { display: flex; justify-content: space-between; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+  .wpis-top strong { min-width: 0; overflow-wrap: anywhere; }
+  .siatka { display: grid; grid-template-columns: 1fr 2fr 1.4fr; gap: 0.6rem; }
+  .wpis label { display: grid; gap: 0.25rem; }
+  .check { display: flex !important; align-items: center; gap: 0.4rem; font-size: 0.92rem; }
+  .p-btn.ghost { background: #fff; color: inherit; border: 1px solid var(--line, #d1d5db); }
+  .p-btn.small { padding: 0.3rem 0.7rem; font-size: 0.88rem; }
+  .p-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  @media (max-width: 700px) { .siatka { grid-template-columns: 1fr; } }
+</style>

@@ -1,0 +1,82 @@
+---
+import PanelLayout from '../../../components/panel/PanelLayout.astro';
+import { getUser } from '../../../lib/panel/auth';
+
+export const prerender = false;
+const user = await getUser(Astro.cookies);
+if (!user) return Astro.redirect('/admin/');
+const isAdmin = user.role === 'admin';
+---
+
+<PanelLayout title="Nowa wysyłka" user={user} active="wysylki" wide>
+  <h1 class="p-h1">Nowa wysyłka</h1>
+  <p class="p-sub"><a class="p-link" href="/panel/wysylki/">← Wszystkie wysyłki</a></p>
+
+  {!isAdmin && <div class="p-alert err">Ta sekcja jest tylko dla administratora.</div>}
+
+  {isAdmin && (
+    <form class="p-card" id="nowa">
+      <label class="p-label" for="name">Nazwa wysyłki (dla siebie)</label>
+      <input class="p-input" id="name" name="name" maxlength="200" required />
+
+      <label class="p-label" for="subject">Temat</label>
+      <input class="p-input" id="subject" name="subject" maxlength="200" required />
+
+      <label class="p-label" for="body_html">Treść</label>
+      <textarea class="p-textarea" id="body_html" name="body_html" rows="14" required></textarea>
+      <p class="small muted">
+        Zmienne: {'{{imie}}'} i {'{{firma}}'}. Zapas po kresce: {'{{imie|Szanowni Państwo}}'}.
+        Dozwolone tagi: p, br, strong, em, a (tylko https), ul, ol, li, h2, h3, img (tylko https). Reszta zostanie usunięta.
+        Stopka z danymi nadawcy i link wypisu dodają się same.
+      </p>
+
+      <div class="p-grid cols-2">
+        <div>
+          <label class="p-label" for="reply_to">Adres odpowiedzi (puste = kontakt@myslowicki-alarm-smogowy.pl)</label>
+          <input class="p-input" id="reply_to" name="reply_to" type="email" maxlength="254" />
+        </div>
+        <div>
+          <label class="p-label" for="daily_limit">Limit dzienny tej wysyłki</label>
+          <input class="p-input" id="daily_limit" name="daily_limit" type="number" min="1" max="20000" value="250" />
+        </div>
+      </div>
+
+      <p class="p-row">
+        <button class="p-btn" type="submit">Zapisz szkic</button>
+        <span class="msg small" id="msg" role="status"></span>
+      </p>
+    </form>
+
+    <script>
+      const form = document.getElementById('nowa') as HTMLFormElement;
+      const msg = document.getElementById('msg') as HTMLElement;
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        msg.textContent = 'Zapisywanie…';
+        const fd = new FormData(form);
+        const body = {
+          name: fd.get('name'),
+          subject: fd.get('subject'),
+          body_html: fd.get('body_html'),
+          reply_to: fd.get('reply_to') || null,
+          daily_limit: Number(fd.get('daily_limit') || 250),
+        };
+        try {
+          const res = await fetch('/api/panel/wysylki', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            msg.textContent = data.error || 'Nie udało się zapisać.';
+            return;
+          }
+          window.location.href = `/panel/wysylki/${data.id}/`;
+        } catch {
+          msg.textContent = 'Brak połączenia z serwerem. Spróbuj ponownie.';
+        }
+      });
+    </script>
+  )}
+</PanelLayout>

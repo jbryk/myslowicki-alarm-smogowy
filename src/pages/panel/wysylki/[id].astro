@@ -1,0 +1,316 @@
+---
+import PanelLayout from '../../../components/panel/PanelLayout.astro';
+import { getUser } from '../../../lib/panel/auth';
+import { CAMPAIGN_STATUS_LABELS, campaignStats, getCampaign } from '../../../lib/wysylki/campaign';
+import { renderCampaign, hashCampaignContent } from '../../../lib/wysylki/compose';
+import { selectionSummary } from '../../../lib/wysylki/selection';
+import { SKIP_REASON_LABELS } from '../../../lib/kontakty/model';
+import { MIGRATION_HINT, withTables } from '../../../lib/wspolne/db-ready';
+import { UUID_RE } from '../../../lib/wysylki/guard';
+
+export const prerender = false;
+const user = await getUser(Astro.cookies);
+if (!user) return Astro.redirect('/admin/');
+
+const id = Astro.params.id ?? '';
+if (!UUID_RE.test(id)) return Astro.redirect('/panel/wysylki/');
+
+const isAdmin = user.role === 'admin';
+const loaded = isAdmin ? await withTables(() => getCampaign(id), null) : { value: null, missing: false };
+const c = loaded.value;
+const missing = loaded.missing;
+
+const stats = c && isAdmin ? await withTables(() => campaignStats(id), null) : { value: null, missing: false };
+const summary = c && isAdmin ? await withTables(() => selectionSummary(id, {}), null) : { value: null, missing: false };
+const st = stats.value;
+const sm = summary.value;
+
+const hash = c ? hashCampaignContent(c) : '';
+const preview = c
+  ? renderCampaign(c, { id: null, name: 'Anna Kowalska', company: 'Przykładowa firma', email: 'anna@example.com' })
+  : null;
+const draft = c?.status === 'szkic';
+const canSend = c?.status === 'potwierdzona' || c?.status === 'wysylana';
+const KIND_LABELS: Record<string, string> = {
+  odbicie: 'odbicia (adres nieistniejący)',
+  skarga: 'skargi na spam',
+  wypis: 'wypisy',
+  wycofana_zgoda: 'wycofana zgoda lub brak zgody',
+  techniczny: 'błędy techniczne',
+  walidacja: 'niepoprawny adres',
+};
+const sent = st?.byStatus?.wyslany ?? 0;
+const left = (st?.byStatus?.czeka ?? 0) + (st?.byStatus?.w_trakcie ?? 0);
+---
+
+<PanelLayout title={c ? c.name : 'Wysyłka'} user={user} active="wysylki" wide>
+  <p class="p-sub"><a class="p-link" href="/panel/wysylki/">← Wszystkie wysyłki</a></p>
+
+  {!isAdmin && <div class="p-alert err">Ta sekcja jest tylko dla administratora.</div>}
+  {missing && <div class="p-alert err">{MIGRATION_HINT}</div>}
+  {isAdmin && !missing && !c && <div class="p-alert err">Nie znaleziono wysyłki.</div>}
+
+  {c && isAdmin && (
+    <div data-campaign={c.id} data-hash={hash} id="root">
+      <div class="p-row p-between head">
+        <div>
+          <h1 class="p-h1">{c.name}</h1>
+          <p class="p-sub">
+            <span class={`badge ${c.status}`}>{CAMPAIGN_STATUS_LABELS[c.status]}</span>
+            {c.stop_reason && <span class="small"> · {c.stop_reason}</span>}
+          </p>
+        </div>
+        <p class="p-row">
+          <a class="p-btn ghost" href={`/panel/wysylki/${c.id}/odbiorcy/`}>Odbiorcy</a>
+        </p>
+      </div>
+
+      <section class="p-card">
+        <h2 class="p-h2">Treść</h2>
+        {draft ? (
+          <form id="edit">
+            <label class="p-label" for="e-name">Nazwa</label>
+            <input class="p-input" id="e-name" name="name" maxlength="200" value={c.name} required />
+            <label class="p-label" for="e-subject">Temat</label>
+            <input class="p-input" id="e-subject" name="subject" maxlength="200" value={c.subject} required />
+            <label class="p-label" for="e-body">Treść (HTML z dozwolonymi tagami)</label>
+            <textarea class="p-textarea" id="e-body" name="body_html" rows="12" required>{c.body_html}</textarea>
+            <div class="p-grid cols-2">
+              <div>
+                <label class="p-label" for="e-reply">Adres odpowiedzi</label>
+                <input class="p-input" id="e-reply" name="reply_to" type="email" value={c.reply_to ?? ''} />
+              </div>
+              <div>
+                <label class="p-label" for="e-limit">Limit dzienny</label>
+                <input class="p-input" id="e-limit" name="daily_limit" type="number" min="1" max="20000" value={c.daily_limit} />
+              </div>
+            </div>
+            <p class="p-row">
+              <button class="p-btn" type="submit">Zapisz zmiany</button>
+              <span class="small msg" id="edit-msg" role="status"></span>
+            </p>
+          </form>
+        ) : (
+          <dl class="small">
+            <dt>Temat</dt><dd>{c.subject}</dd>
+            <dt>Adres odpowiedzi</dt><dd>{c.reply_to ?? 'kontakt@myslowicki-alarm-smogowy.pl'}</dd>
+            <dt>Limit dzienny</dt><dd>{c.daily_limit}</dd>
+          </dl>
+        )}
+        {!draft && <p class="small muted">Treść jest zamrożona po potwierdzeniu. Żeby ją zmienić, cofnij potwierdzenie (tylko przed wysyłką).</p>}
+      </section>
+
+      <section class="p-card">
+        <h2 class="p-h2">Podgląd</h2>
+        <p class="small muted">Tak zobaczy wiadomość przykładowy odbiorca. Linki w podglądzie są próbne.</p>
+        <iframe class="preview" sandbox="" srcdoc={preview?.html ?? ''} title="Podgląd wiadomości"></iframe>
+        <p class="p-row">
+          <button class="p-btn ghost" type="button" id="test-btn">Wyślij test na mój adres</button>
+          <span class="small msg" id="test-msg" role="status"></span>
+        </p>
+      </section>
+
+      <section class="p-card">
+        <h2 class="p-h2">Odbiorcy</h2>
+        {sm ? (
+          <>
+            <p>
+              Zaznaczonych: <b>{sm.selected}</b> · spełnia warunek wysyłki: <b>{sm.ok}</b>
+              {c.recipients_total > 0 && <> · w tej wysyłce zapisanych: <b>{c.recipients_total}</b></>}
+            </p>
+            <ul class="small">
+              {(Object.keys(SKIP_REASON_LABELS) as (keyof typeof SKIP_REASON_LABELS)[]).map((k) => (
+                <li>Pominięte, {SKIP_REASON_LABELS[k]}: {sm.skipped[k]}</li>
+              ))}
+            </ul>
+          </>
+        ) : (
+          <p class="small muted">Nie udało się policzyć odbiorców.</p>
+        )}
+        {draft && (
+          <p class="p-row">
+            <a class="p-btn ghost" href={`/panel/wysylki/${c.id}/odbiorcy/`}>Wybierz odbiorców</a>
+          </p>
+        )}
+      </section>
+
+      {draft && (
+        <section class="p-card">
+          <h2 class="p-h2">Potwierdzenie</h2>
+          <p class="small">Po potwierdzeniu treść i lista odbiorców są zamrożone. Wysyłka rusza dopiero w kolejnym kroku.</p>
+          <p class="p-row">
+            <button class="p-btn" type="button" id="confirm-btn" disabled={!sm || sm.ok === 0}>
+              Tak, wyślij {sm?.ok ?? 0} adresom
+            </button>
+            <span class="small msg" id="confirm-msg" role="status"></span>
+          </p>
+        </section>
+      )}
+
+      {(canSend || c.status === 'wstrzymana' || c.status === 'zakonczona') && (
+        <section class="p-card">
+          <h2 class="p-h2">Wysyłka</h2>
+          <p>
+            Wysłano: <b>{sent}</b> · zostało: <b>{left}</b> · błędy: <b>{(st?.byStatus?.blad ?? 0) + (st?.byStatus?.pominiety ?? 0)}</b>
+          </p>
+          <p class="small muted">
+            Dziś wysłano w tej wysyłce: {st?.sentTodayCampaign ?? 0} z {c.daily_limit} · w całej bazie: {st?.sentTodayTotal ?? 0} z {st?.dailyCap ?? 0}.
+          </p>
+          <p class="p-row" id="send-controls">
+            {canSend && <button class="p-btn" type="button" id="send-btn" disabled={left === 0}>Wyślij dalej</button>}
+            {canSend && <button class="p-btn ghost" type="button" id="stop-btn" hidden>Zatrzymaj</button>}
+            {canSend && <button class="p-btn ghost" type="button" id="pause-btn">Wstrzymaj</button>}
+            {c.status === 'wstrzymana' && <button class="p-btn" type="button" id="resume-btn">Wznów</button>}
+            {c.status === 'potwierdzona' && sent === 0 && (
+              <button class="p-btn ghost" type="button" id="unconfirm-btn">Cofnij potwierdzenie</button>
+            )}
+          </p>
+          <p class="small msg" id="send-msg" role="status"></p>
+        </section>
+      )}
+
+      <section class="p-card">
+        <h2 class="p-h2">Statystyki i błędy</h2>
+        {st && (
+          <>
+            <p class="small">
+              {Object.entries(st.byStatus).map(([k, v]) => `${k}: ${v}`).join(' · ') || 'Brak odbiorców.'}
+            </p>
+            <ul class="small">
+              {Object.entries(st.byKind).map(([k, v]) => (
+                <li>{KIND_LABELS[k] ?? k}: {v}</li>
+              ))}
+            </ul>
+          </>
+        )}
+      </section>
+    </div>
+
+    <script>
+      (() => {
+        const root = document.getElementById('root');
+        if (!root) return;
+        const id = root.dataset.campaign as string;
+        const hash = root.dataset.hash as string;
+        const JSON_HDR = { 'Content-Type': 'application/json' };
+        const $ = (sel: string) => document.getElementById(sel) as HTMLElement | null;
+        const say = (sel: string, text: string) => { const el = $(sel); if (el) el.textContent = text; };
+        const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+        const REASONS: Record<string, string> = {
+          limit_dzienny: 'Osiągnięto dzienny limit wysyłek. Wznów jutro albo podnieś limit wysyłki.',
+          hamulec: 'Wysyłka wstrzymana: odbicia powyżej 5%. Sprawdź błędy przed wznowieniem.',
+          zablokowana: 'Wysyłki nie można teraz kontynuować. Odśwież stronę.',
+          brak_adresow: 'Brak odbiorców do wysłania.',
+          trwa: 'Wysyłka trwa już w innej karcie.',
+          blad_sieci: 'Błąd połączenia z Resend. Kliknij „Wyślij dalej”, aby ponowić.',
+        };
+
+        // Błąd sieci nie może zostawić przycisków zablokowanych ani komunikatu „Zapisywanie…”.
+        const NETWORK_ERROR = 'Brak połączenia z serwerem. Spróbuj ponownie.';
+
+        async function post(path: string, body: unknown) {
+          try {
+            const res = await fetch(`/api/panel/wysylki/${id}/${path}`, {
+              method: 'POST', headers: JSON_HDR, body: JSON.stringify(body ?? {}),
+            });
+            const data = await res.json().catch(() => ({}));
+            return { ok: res.ok, status: res.status, data };
+          } catch {
+            return { ok: false, status: 0, data: { error: NETWORK_ERROR } as Record<string, any> };
+          }
+        }
+
+        $('edit')?.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const f = new FormData(e.target as HTMLFormElement);
+          say('edit-msg', 'Zapisywanie…');
+          try {
+            const res = await fetch(`/api/panel/wysylki/${id}`, {
+              method: 'PATCH', headers: JSON_HDR,
+              body: JSON.stringify({
+                name: f.get('name'), subject: f.get('subject'), body_html: f.get('body_html'),
+                reply_to: f.get('reply_to') || null, daily_limit: Number(f.get('daily_limit') || 250),
+              }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok) window.location.reload();
+            else say('edit-msg', data.error || 'Nie udało się zapisać.');
+          } catch {
+            say('edit-msg', NETWORK_ERROR);
+          }
+        });
+
+        $('test-btn')?.addEventListener('click', async () => {
+          say('test-msg', 'Wysyłanie testu…');
+          const r = await post('test', {});
+          say('test-msg', r.ok ? 'Test wysłany na Twój adres.' : (r.data.error || 'Nie udało się wysłać testu.'));
+        });
+
+        $('confirm-btn')?.addEventListener('click', async () => {
+          if (!confirm('Potwierdzić? Po potwierdzeniu treść i odbiorcy są zamrożeni.')) return;
+          say('confirm-msg', 'Potwierdzanie…');
+          const r = await post('potwierdz', { expectedHash: hash });
+          if (r.ok) window.location.reload();
+          else say('confirm-msg', r.data.error || 'Nie udało się potwierdzić.');
+        });
+
+        $('unconfirm-btn')?.addEventListener('click', async () => {
+          const r = await post('potwierdz', { cofnij: true });
+          if (r.ok) window.location.reload();
+          else say('send-msg', r.data.error || 'Nie udało się cofnąć potwierdzenia.');
+        });
+
+        $('pause-btn')?.addEventListener('click', async () => {
+          const r = await post('pauza', { akcja: 'pauza' });
+          if (r.ok) window.location.reload();
+          else say('send-msg', r.data.error || 'Nie udało się wstrzymać.');
+        });
+
+        $('resume-btn')?.addEventListener('click', async () => {
+          const r = await post('pauza', { akcja: 'wznow' });
+          if (r.ok) window.location.reload();
+          else say('send-msg', r.data.error || 'Nie udało się wznowić.');
+        });
+
+        // Pętla porcji: jedna porcja co kilka sekund, do wyczerpania albo powodu zatrzymania.
+        let stopRequested = false;
+        const sendBtn = $('send-btn') as HTMLButtonElement | null;
+        const stopBtn = $('stop-btn') as HTMLButtonElement | null;
+        sendBtn?.addEventListener('click', async () => {
+          stopRequested = false;
+          sendBtn.disabled = true;
+          if (stopBtn) stopBtn.hidden = false;
+          let errors = 0;
+          while (!stopRequested) {
+            const r = await post('porcja', { maxRecipients: 200 });
+            const d = r.data;
+            if (d.zostalo !== undefined) {
+              say('send-msg', `Wysłano w tej serii: ${d.wyslano ?? 0} · zostało: ${d.zostalo}${d.bledy ? ` · błędy: ${d.bledy}` : ''}`);
+            }
+            if (r.ok && d.powod !== 'blad_sieci') {
+              // Powód przed sprawdzeniem „zostało 0”: brak adresów też zwraca zostalo 0, ale nie kończy wysyłki.
+              if (d.powod) { say('send-msg', REASONS[d.powod] ?? 'Wysyłka zatrzymana.'); break; }
+              if (d.zostalo === 0) { say('send-msg', 'Wysyłka zakończona.'); window.location.reload(); break; }
+              errors = 0;
+            } else if (r.status === 409 || d.powod === 'trwa' || d.powod === 'zablokowana') {
+              say('send-msg', REASONS[d.powod ?? 'zablokowana']); break;
+            } else {
+              errors += 1;
+              say('send-msg', d.error || REASONS.blad_sieci);
+              if (errors >= 5) break;
+            }
+            await sleep(1000);
+          }
+          stopRequested = false;
+          sendBtn.disabled = false;
+          if (stopBtn) stopBtn.hidden = true;
+        });
+        stopBtn?.addEventListener('click', () => { stopRequested = true; say('send-msg', 'Zatrzymywanie po bieżącej porcji…'); });
+      })();
+    </script>
+  )}
+</PanelLayout>
+
+<style>
+  .preview { width: 100%; height: 460px; border: 1px solid #e2e8ee; border-radius: 8px; background: #fff; }
+</style>

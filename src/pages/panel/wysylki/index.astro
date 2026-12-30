@@ -1,0 +1,58 @@
+---
+import PanelLayout from '../../../components/panel/PanelLayout.astro';
+import { getUser } from '../../../lib/panel/auth';
+import { CAMPAIGN_STATUS_LABELS, listCampaigns } from '../../../lib/wysylki/campaign';
+import { MIGRATION_HINT, withTables } from '../../../lib/wspolne/db-ready';
+
+export const prerender = false;
+const user = await getUser(Astro.cookies);
+if (!user) return Astro.redirect('/admin/');
+
+const isAdmin = user.role === 'admin';
+const { value: campaigns, missing } = isAdmin
+  ? await withTables(() => listCampaigns(100, 0), [])
+  : { value: [], missing: false };
+const fmt = (iso: string | null) => (iso ? iso.slice(0, 16).replace('T', ' ') : '–');
+---
+
+<PanelLayout title="Wysyłki" user={user} active="wysylki" wide>
+  <div class="p-row p-between head">
+    <div>
+      <h1 class="p-h1">Wysyłki</h1>
+      <p class="p-sub">Wiadomości do wybranych kontaktów. Pomijamy wypisanych, zablokowanych, kontakty prywatne i do usunięcia. Wysyłka wymaga potwierdzenia.</p>
+    </div>
+    {isAdmin && <a class="p-btn" href="/panel/wysylki/nowa/">+ Nowa wysyłka</a>}
+  </div>
+
+  {!isAdmin && <div class="p-alert err">Ta sekcja jest tylko dla administratora.</div>}
+  {missing && <div class="p-alert err">{MIGRATION_HINT}</div>}
+
+  {isAdmin && !missing && campaigns.length === 0 && <div class="p-empty">Brak wysyłek. Utwórz pierwszą.</div>}
+
+  {isAdmin && !missing && campaigns.length > 0 && (
+    <table class="p-table">
+      <thead>
+        <tr>
+          <th>Nazwa</th>
+          <th>Status</th>
+          <th class="num">Odbiorcy</th>
+          <th class="num">Wysłano</th>
+          <th>Utworzono</th>
+          <th>Potwierdzono</th>
+        </tr>
+      </thead>
+      <tbody>
+        {campaigns.map((c) => (
+          <tr>
+            <td><a class="p-link" href={`/panel/wysylki/${c.id}/`}>{c.name}</a></td>
+            <td><span class={`badge ${c.status}`}>{CAMPAIGN_STATUS_LABELS[c.status]}</span></td>
+            <td class="num">{c.recipients_total}</td>
+            <td class="num">{c.total_sent}</td>
+            <td>{fmt(c.created_at)}</td>
+            <td>{fmt(c.confirmed_at)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )}
+</PanelLayout>

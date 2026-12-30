@@ -1,0 +1,138 @@
+---
+import PanelLayout from '../../../components/panel/PanelLayout.astro';
+import { getUser } from '../../../lib/panel/auth';
+import { MIGRATION_HINT, withTables } from '../../../lib/wspolne/db-ready';
+import { INQUIRY_STATUSES, INQUIRY_STATUS_LABELS, LIMIT_NOTATKI, UUID_RE } from '../../../lib/zapytania/model';
+import { getInquiry, listActiveUsers } from '../../../lib/zapytania/store';
+
+// Jedno zapytanie: treść, status, właściciel i notatki wewnętrzne. Zmiany idą przez API.
+export const prerender = false;
+const user = await getUser(Astro.cookies);
+if (!user) return Astro.redirect('/admin/');
+
+const id = Astro.params.id ?? '';
+if (!UUID_RE.test(id)) return Astro.redirect('/panel/zapytania/');
+const zapytanie = await withTables(() => getInquiry(id), null);
+const zespol = await withTables(() => listActiveUsers(), [] as { id: string; name: string; email: string }[]);
+if (!zapytanie.missing && !zapytanie.value) return Astro.redirect('/panel/zapytania/');
+
+const z = zapytanie.value;
+const fmt = (iso: string | null) =>
+  iso ? new Date(iso).toLocaleString('pl-PL', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Warsaw' }) : '–';
+const isAdmin = user.role === 'admin';
+---
+
+<PanelLayout title="Zapytanie" user={user} active="zapytania">
+  <p class="p-help"><a href="/panel/zapytania/">← wróć do listy zapytań</a></p>
+
+  {zapytanie.missing && (
+    <section class="p-card"><p>{MIGRATION_HINT}</p></section>
+  )}
+
+  {
+    z && (
+      <>
+        <h1 class="p-h1">{z.name}</h1>
+        <p class="p-sub">
+          <a href={`mailto:${z.email}`}>{z.email}</a> · przyszło {fmt(z.created_at)}
+          {z.source_page && <> · ze strony {z.source_page}</>}
+        </p>
+
+        <section class="p-card">
+          <h2 class="h2">Treść wiadomości</h2>
+          <p class="tresc">{z.message}</p>
+          <p class="p-help">
+            Powiadomienie e-mail: {z.mail_sent ? 'wysłane' : 'niewysłane'}
+            {!z.mail_sent && z.mail_error && <> ({z.mail_error})</>}.
+            Odpowiadaj z własnej skrzynki na adres {z.email}.
+          </p>
+        </section>
+
+        <section class="p-card">
+          <h2 class="h2">Obsługa</h2>
+          <form class="p-grid cols-3 zapytanie-form" data-id={z.id}>
+            <label>
+              <span class="p-label">Status</span>
+              <select class="p-select" name="status">
+                {INQUIRY_STATUSES.map((s) => (
+                  <option value={s} selected={z.status === s}>{INQUIRY_STATUS_LABELS[s]}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span class="p-label">Właściciel</span>
+              <select class="p-select" name="owner_id">
+                <option value="">bez właściciela</option>
+                {zespol.value.map((u) => (
+                  <option value={u.id} selected={z.owner_id === u.id}>{u.name || u.email}</option>
+                ))}
+              </select>
+            </label>
+            <div />
+            <label class="cols-3">
+              <span class="p-label">Notatki wewnętrzne (widoczne tylko w panelu)</span>
+              <textarea class="p-input" name="internal_notes" rows="4" maxlength={LIMIT_NOTATKI}>{z.internal_notes ?? ''}</textarea>
+            </label>
+            <div class="p-row cols-3">
+              <button class="p-btn" type="submit">Zapisz</button>
+              {isAdmin && <button class="p-btn danger del" type="button">Usuń zapytanie</button>}
+              <span class="msg muted" />
+            </div>
+          </form>
+        </section>
+      </>
+    )
+  }
+</PanelLayout>
+
+<style>
+  .h2 {
+    font-size: 1rem;
+    margin-bottom: 0.75rem;
+  }
+  .tresc {
+    white-space: pre-wrap;
+    line-height: 1.6;
+  }
+  .zapytanie-form label.cols-3 {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+  }
+</style>
+
+<script>
+  const form = document.querySelector<HTMLFormElement>('.zapytanie-form');
+  if (form) {
+    const id = form.dataset.id!;
+    const msg = form.querySelector('.msg')!;
+    const wyslij = async (body: Record<string, unknown>, metoda: string) => {
+      const res = await fetch(`/api/panel/zapytania/${id}`, {
+        method: metoda,
+        headers: { 'content-type': 'application/json' },
+        body: metoda === 'DELETE' ? undefined : JSON.stringify(body),
+      });
+      return { ok: res.ok, out: await res.json().catch(() => ({})) as { error?: string } };
+    };
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      msg.textContent = 'Zapisuję…';
+      const { ok, out } = await wyslij(
+        {
+          status: fd.get('status'),
+          owner_id: fd.get('owner_id') || null,
+          internal_notes: fd.get('internal_notes') ?? '',
+        },
+        'PATCH',
+      );
+      msg.textContent = ok ? 'Zapisano' : (out.error ?? 'Nie udało się zapisać.');
+    });
+    form.querySelector('.del')?.addEventListener('click', async () => {
+      if (!confirm('Usunąć to zapytanie z panelu? Tego nie da się cofnąć.')) return;
+      const { ok, out } = await wyslij({}, 'DELETE');
+      if (ok) location.href = '/panel/zapytania/';
+      else msg.textContent = out.error ?? 'Nie udało się usunąć.';
+    });
+  }
+</script>

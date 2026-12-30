@@ -1,0 +1,461 @@
+---
+import PanelLayout from '../../../components/panel/PanelLayout.astro';
+import { getUser } from '../../../lib/panel/auth';
+import { MIGRATION_HINT, withTables } from '../../../lib/wspolne/db-ready';
+import {
+  CATEGORY_KEY_ORDER,
+  CATEGORY_LABELS,
+  CONTACT_CATEGORIES,
+  CONTACT_SOURCES,
+  SOURCE_LABELS,
+  type Contact,
+  type ContactCategory,
+} from '../../../lib/kontakty/model';
+import {
+  filterFromSearchParams,
+  isContactSort,
+  listKontakty,
+  listTagCounts,
+  type ContactFilter,
+  type ContactSort,
+} from '../../../lib/kontakty/store';
+import { q } from '../../../lib/panel/db';
+
+// Szybka weryfikacja: kolejka niezweryfikowanych kontaktów (kategoria z reguł zatwierdzana przez człowieka).
+// Tabela jak w kontaktach: sortowanie i filtry w nagłówku, kolumny do pokazania/ukrycia i zmiany szerokości.
+export const prerender = false;
+const user = await getUser(Astro.cookies);
+if (!user) return Astro.redirect('/admin/');
+const isAdmin = user.role === 'admin';
+
+const sp = Astro.url.searchParams;
+const view = sp.get('widok') === 'usuniecia' ? 'usuniecia' : 'kolejka';
+const base = filterFromSearchParams(sp);
+const filter: ContactFilter =
+  view === 'usuniecia' ? { ...base, categories: ['do_usuniecia'] } : { ...base, verified: 'nie' };
+const PAGE = 100;
+const page = Math.max(1, Math.floor(Number(sp.get('strona')) || 1));
+const sortRaw = sp.get('sort');
+const sort: ContactSort | undefined = isContactSort(sortRaw) ? sortRaw : undefined;
+const desc = sp.get('kier') === 'malejaco';
+
+type Data = {
+  rows: Contact[];
+  total: number;
+  unverified: number;
+  toDelete: number;
+  byProposal: { cat: ContactCategory; n: number }[];
+  tags: { tag: string; n: number }[];
+};
+const { value: data, missing } = await withTables<Data>(
+  async () => {
+    const [res, unverified, toDelete, byProposal, tags] = await Promise.all([
+      listKontakty(filter, { limit: PAGE, offset: (page - 1) * PAGE, order: 'domena', sort, desc }),
+      listKontakty({ verified: 'nie' }, { limit: 1 }),
+      listKontakty({ categories: ['do_usuniecia'] }, { limit: 1 }),
+      q<{ cat: ContactCategory; n: number }>(
+        `select coalesce(category_auto, 'nieprzypisany') as cat, count(*)::int as n from contacts where verified_at is null group by 1 order by 2 desc`,
+      ),
+      listTagCounts(),
+    ]);
+    return { rows: res.rows, total: res.total, unverified: unverified.total, toDelete: toDelete.total, byProposal, tags };
+  },
+  { rows: [], total: 0, unverified: 0, toDelete: 0, byProposal: [], tags: [] },
+);
+
+// Klawisze: 1–8 wg CATEGORY_KEY_ORDER, „Nieprzypisany” bez klawisza (zob. CATEGORY_BY_KEY w model.ts).
+const KEYS: { key: string; cat: ContactCategory }[] = [
+  ...CATEGORY_KEY_ORDER.map((cat, i) => ({ key: String(i + 1), cat })),
+  { key: '', cat: 'nieprzypisany' },
+];
+const keyMap = Object.fromEntries(KEYS.filter((k) => k.key).map((k) => [k.key, k.cat]));
+const pages = Math.max(1, Math.ceil(data.total / PAGE));
+const domainOf = (email: string) => email.split('@')[1] ?? '';
+const PATH = '/panel/kontakty/weryfikacja/';
+const pageHref = (n: number) => {
+  const s = new URLSearchParams(sp);
+  s.set('strona', String(n));
+  return `?${s.toString()}`;
+};
+/** Adres z bieżącymi filtrami i zmienionymi parametrami (null usuwa parametr). Zawsze od strony 1. */
+const hrefWith = (changes: Record<string, string | null>) => {
+  const s = new URLSearchParams(sp);
+  s.delete('strona');
+  for (const [k, v] of Object.entries(changes)) {
+    s.delete(k);
+    if (v !== null) s.set(k, v);
+  }
+  const qs = s.toString();
+  return qs ? `?${qs}` : PATH;
+};
+const sortHref = (key: ContactSort) =>
+  sort !== key ? hrefWith({ sort: key, kier: null }) : desc ? hrefWith({ sort: null, kier: null }) : hrefWith({ sort: key, kier: 'malejaco' });
+const sortMark = (key: ContactSort) => (sort === key ? (desc ? ' ↓' : ' ↑') : '');
+const tabHref = (w: string) => (w === 'usuniecia' ? `${PATH}?widok=usuniecia` : PATH);
+const clearHref = tabHref(view);
+const hasFilter = Object.keys(base).length > 0;
+const COLUMNS =
+  view === 'kolejka'
+    ? [
+        { key: 'kontakt', label: 'Kontakt' },
+        { key: 'propozycja', label: 'Propozycja' },
+        { key: 'zrodlo', label: 'Źródło' },
+        { key: 'etykiety', label: 'Etykiety' },
+        { key: 'domena', label: 'Domena' },
+        { key: 'dodano', label: 'Dodano' },
+      ]
+    : [
+        { key: 'kontakt', label: 'Kontakt' },
+        { key: 'zrodlo', label: 'Źródło' },
+        { key: 'etykiety', label: 'Etykiety' },
+        { key: 'domena', label: 'Domena' },
+        { key: 'dodano', label: 'Dodano' },
+      ];
+const colCount = COLUMNS.length + 2;
+---
+
+<PanelLayout title="Weryfikacja kontaktów" user={user} active="kontakty" wide>
+  <p class="p-row"><a class="p-link" href="/panel/kontakty/">← Wróć do kontaktów</a></p>
+  <h1 class="p-h1">Weryfikacja kontaktów</h1>
+  <p class="p-sub">Zatwierdź kategorię każdego adresu. Propozycja z reguł to tylko podpowiedź.</p>
+  <p class="p-row">
+    <a class:list={['p-btn sm', view === 'kolejka' ? '' : 'ghost']} href={tabHref('kolejka')}>Do weryfikacji ({data.unverified})</a>
+    <a class:list={['p-btn sm', view === 'usuniecia' ? '' : 'ghost']} href={tabHref('usuniecia')}>Do usunięcia ({data.toDelete})</a>
+  </p>
+
+  {missing && <div class="p-alert err">{MIGRATION_HINT}</div>}
+
+  <form method="get" id="filtry" hidden>
+    {view === 'usuniecia' && <input type="hidden" name="widok" value="usuniecia" />}
+    {sort && <input type="hidden" name="sort" value={sort} />}
+    {sort && desc && <input type="hidden" name="kier" value="malejaco" />}
+  </form>
+
+  {view === 'kolejka' ? (
+    <section class="p-card sel-bar" id="kolejka">
+      <div class="chips">
+        <span class="p-label">Propozycja</span>
+        <a class:list={['chip', !base.proposal && 'on']} href={hrefWith({ propozycja: null })}>Wszystkie <b>{data.unverified}</b></a>
+        {data.byProposal.map((b) => (
+          <span class="chip-group">
+            <a class:list={['chip', base.proposal === b.cat && 'on']} href={hrefWith({ propozycja: base.proposal === b.cat ? null : b.cat })}>
+              {CATEGORY_LABELS[b.cat]} <b>{b.n}</b>
+            </a>
+            {b.cat !== 'nieprzypisany' && (
+              <button type="button" class="p-link small" data-accept-all={b.cat} data-label={CATEGORY_LABELS[b.cat]} data-n={b.n}>zatwierdź wszystkie</button>
+            )}
+          </span>
+        ))}
+      </div>
+      <div class="p-row">
+        <span>Zaznaczono: <b id="sel">0</b> z <b>{data.rows.length}</b> na stronie</span>
+        <button class="p-btn sm" type="button" id="bulk-accept">Zatwierdź propozycje zaznaczonych</button>
+        <select class="p-select sm" id="bulk-cat" aria-label="Kategoria dla zaznaczonych">
+          <option value="">kategoria dla zaznaczonych</option>
+          {CONTACT_CATEGORIES.map((c) => <option value={c}>{CATEGORY_LABELS[c]}</option>)}
+        </select>
+        <button class="p-btn ghost sm" type="button" id="bulk-set">Ustaw zaznaczonym</button>
+        <label class="p-row"><span class="muted small">kategoria dla przycisku „cała domena”:</span>
+          <select class="p-select sm" id="dom-cat">
+            {CONTACT_CATEGORIES.map((c) => <option value={c}>{CATEGORY_LABELS[c]}</option>)}
+          </select>
+        </label>
+      </div>
+      <p class="p-alert" id="msg" hidden></p>
+      <p class="muted small">
+        Klawisze: 1–8 ustawiają kategorię aktywnego wiersza ({KEYS.filter((k) => k.key).map((k) => `${k.key} ${CATEGORY_LABELS[k.cat]}`).join(', ')}),
+        Enter zatwierdza propozycję, strzałki zmieniają wiersz, spacja zaznacza.
+      </p>
+    </section>
+  ) : (
+    <section class="p-card sel-bar" id="usuniecia">
+      <p class="muted small">Kontakty oznaczone „Do usunięcia”. Nie są wysyłane. Trwałe usunięcie może zrobić tylko administrator.</p>
+      <div class="p-row">
+        <span>Zaznaczono: <b id="sel">0</b> z <b>{data.rows.length}</b> na stronie</span>
+        <button class="p-btn ghost sm" type="button" id="restore">Przywróć do nieprzypisanych</button>
+        {isAdmin && <button class="p-btn danger sm" type="button" id="purge">Usuń trwale zaznaczone</button>}
+      </div>
+      <p class="p-alert" id="msg" hidden></p>
+    </section>
+  )}
+
+  <section class="p-card">
+    <div class="p-row p-between">
+      <span class="muted small">
+        {data.total} {hasFilter ? 'w filtrze' : 'adresów'} · strona {page} z {pages}{sort ? ` · sortowanie: ${sort}${desc ? ' malejąco' : ' rosnąco'}` : ' · kolejność: wg domeny'}
+        {hasFilter && <> · <a class="p-link" href={clearHref}>Wyczyść filtry</a></>}
+      </span>
+      <details class="col-menu">
+        <summary class="p-btn ghost sm">Kolumny</summary>
+        <div class="col-menu-list">
+          {COLUMNS.map((c) => <label class="small"><input type="checkbox" data-col-toggle={c.key} /> {c.label}</label>)}
+          <button type="button" class="p-link small" id="cols-reset">Przywróć domyślne kolumny i szerokości</button>
+        </div>
+      </details>
+    </div>
+    <style is:inline id="col-hide"></style>
+    <div class="scroll">
+      <table class="p-table cols" id="tbl" data-view={view} data-keys={JSON.stringify(keyMap)}>
+        <thead>
+          <tr>
+            <th><input type="checkbox" id="check-all" aria-label="Zaznacz tę stronę" /></th>
+            <th data-col="kontakt">
+              <a class="th-sort" href={sortHref('nazwa')}>Kontakt{sortMark('nazwa')}</a>
+              <span class="th-sub">
+                <a class="th-sort" href={sortHref('email')}>e-mail{sortMark('email')}</a> ·
+                <a class="th-sort" href={sortHref('firma')}>firma{sortMark('firma')}</a>
+              </span>
+            </th>
+            {view === 'kolejka' && <th data-col="propozycja"><a class="th-sort" href={sortHref('propozycja')}>Propozycja{sortMark('propozycja')}</a></th>}
+            <th data-col="zrodlo"><a class="th-sort" href={sortHref('zrodlo')}>Źródło{sortMark('zrodlo')}</a></th>
+            <th data-col="etykiety"><a class="th-sort" href={sortHref('etykiety')}>Etykiety{sortMark('etykiety')}</a></th>
+            <th data-col="domena"><a class="th-sort" href={sortHref('domena')}>Domena{sortMark('domena')}</a></th>
+            <th data-col="dodano"><a class="th-sort" href={sortHref('dodano')}>Dodano{sortMark('dodano')}</a></th>
+            <th></th>
+          </tr>
+          <tr class="th-filters">
+            <th></th>
+            <th data-col="kontakt"><input class="p-input sm" form="filtry" name="szukaj" value={base.q ?? ''} placeholder="szukaj: nazwa, e-mail, firma" /></th>
+            {view === 'kolejka' && (
+              <th data-col="propozycja">
+                <select class="p-select sm auto-submit" form="filtry" name="propozycja">
+                  <option value="">wszystkie</option>
+                  {CONTACT_CATEGORIES.map((c) => <option value={c} selected={base.proposal === c}>{CATEGORY_LABELS[c]}</option>)}
+                </select>
+              </th>
+            )}
+            <th data-col="zrodlo">
+              <select class="p-select sm auto-submit" form="filtry" name="zrodlo">
+                <option value="">wszystkie</option>
+                {CONTACT_SOURCES.map((s) => <option value={s} selected={base.source === s}>{SOURCE_LABELS[s]}</option>)}
+              </select>
+            </th>
+            <th data-col="etykiety">
+              <input class="p-input sm" form="filtry" name="etykieta" value={base.tag ?? ''} list="tag-list" placeholder="etykieta" />
+              <datalist id="tag-list">{data.tags.map((t) => <option value={t.tag}>{t.n}</option>)}</datalist>
+            </th>
+            <th data-col="domena"><input class="p-input sm" form="filtry" name="domena" value={base.domain ?? ''} placeholder="np. firma.pl" /></th>
+            <th data-col="dodano"></th>
+            <th class="c-akcje"><button class="p-btn sm" type="submit" form="filtry">Filtruj</button></th>
+          </tr>
+        </thead>
+        <tbody id="qlist">
+          {data.rows.map((c) => (
+            <tr class="qrow" data-id={c.id} data-domain={domainOf(c.email)}>
+              <td><input type="checkbox" class="pick" value={c.id} aria-label="Zaznacz" /></td>
+              <td data-col="kontakt">
+                <a class="p-link" href={`/panel/kontakty/${c.id}/`}><b>{c.name || '–'}</b></a><br />
+                <span class="muted small">{c.email}{c.company ? ` · ${c.company}` : ''}</span>
+              </td>
+              {view === 'kolejka' && (
+                <td data-col="propozycja" class="small">
+                  {c.category_auto ? (
+                    <a class="p-link quiet" href={hrefWith({ propozycja: c.category_auto })}><b>{CATEGORY_LABELS[c.category_auto]}</b></a>
+                  ) : (
+                    <span class="muted">brak</span>
+                  )}
+                  <br /><span class="muted">obecnie: {CATEGORY_LABELS[c.category]}</span>
+                </td>
+              )}
+              <td class="small" data-col="zrodlo"><a class="p-link quiet" href={hrefWith({ zrodlo: c.source })}>{SOURCE_LABELS[c.source]}</a></td>
+              <td class="small muted" data-col="etykiety">{c.tags.map((t, i) => <>{i > 0 && ', '}<a class="p-link quiet" href={hrefWith({ etykieta: t })}>{t}</a></>)}</td>
+              <td class="small" data-col="domena"><a class="p-link quiet" href={hrefWith({ domena: domainOf(c.email) })}>{domainOf(c.email)}</a></td>
+              <td class="small" data-col="dodano">{c.created_at.slice(0, 10)}</td>
+              <td class="c-akcje">
+                {view === 'kolejka' && (
+                  <>
+                    {c.category_auto && <button type="button" class="p-btn sm" data-accept>Zatwierdź</button>}
+                    <select class="p-select sm row-cat" aria-label="Ustaw kategorię">
+                      <option value="">inna…</option>
+                      {KEYS.map((k) => <option value={k.cat}>{k.key ? `${k.key} ` : ''}{CATEGORY_LABELS[k.cat]}</option>)}
+                      <option value="do_usuniecia">Do usunięcia</option>
+                    </select>
+                    <button type="button" class="p-link small" data-domain-btn={domainOf(c.email)} title={`Ustaw kategorię wszystkim niezweryfikowanym z @${domainOf(c.email)}`}>cała domena</button>
+                  </>
+                )}
+              </td>
+            </tr>
+          ))}
+          {data.rows.length === 0 && (
+            <tr><td colspan={colCount} class="p-empty">{view === 'kolejka' ? 'Brak adresów do weryfikacji.' : 'Brak kontaktów do usunięcia.'}</td></tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+    <div class="p-row">
+      {page > 1 && <a class="p-link" href={pageHref(page - 1)}>Wstecz</a>}
+      <span class="muted small">strona {page} z {pages}</span>
+      {page < pages && <a class="p-link" href={pageHref(page + 1)}>Dalej</a>}
+    </div>
+  </section>
+</PanelLayout>
+
+<script>
+  import { initColumns, initHeaderFilters } from '../../../scripts/panel-columns';
+
+  const post = async (url: string, body: Record<string, unknown>) => {
+    try {
+      const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      return { ok: res.ok, out: (await res.json().catch(() => ({}))) as Record<string, any> };
+    } catch {
+      return { ok: false, out: { error: 'Brak połączenia z serwerem. Spróbuj ponownie.' } as Record<string, any> };
+    }
+  };
+  const say = (text: string, ok: boolean) => {
+    const msg = document.getElementById('msg');
+    if (!msg) return alert(text);
+    msg.textContent = text;
+    msg.className = `p-alert ${ok ? 'ok' : 'err'}`;
+    msg.hidden = false;
+  };
+  const tbl = document.getElementById('tbl') as HTMLTableElement;
+  const list = document.getElementById('qlist') as HTMLElement;
+  const view = tbl.dataset.view;
+  const selCount = document.getElementById('sel');
+  const picked = () =>
+    [...list.querySelectorAll<HTMLInputElement>('input.pick:checked')].map((i) => i.closest<HTMLElement>('[data-id]')?.dataset.id ?? i.value);
+  const refreshSel = () => {
+    if (selCount) selCount.textContent = String(picked().length);
+  };
+  const checkAll = document.getElementById('check-all') as HTMLInputElement | null;
+  checkAll?.addEventListener('change', () => {
+    list.querySelectorAll<HTMLInputElement>('input.pick').forEach((i) => (i.checked = checkAll.checked));
+    refreshSel();
+  });
+  list.addEventListener('change', (e) => {
+    if ((e.target as HTMLElement).classList.contains('pick')) refreshSel();
+  });
+
+  initHeaderFilters('filtry');
+  initColumns({ tableId: 'tbl', storageKey: `panel-weryfikacja-${view}`, defaultHidden: ['domena', 'dodano'] });
+
+  // ---------- Kolejka: obsługa wierszy ----------
+  if (view === 'kolejka') {
+    const keys = JSON.parse(tbl.dataset.keys || '{}') as Record<string, string>;
+    let active = 0;
+    const rowsEl = () => [...list.querySelectorAll<HTMLElement>('.qrow')];
+    const setActive = (i: number, scroll = true) => {
+      const rows = rowsEl();
+      if (!rows.length) return;
+      active = Math.max(0, Math.min(i, rows.length - 1));
+      rows.forEach((r, n) => r.classList.toggle('active', n === active));
+      if (scroll) rows[active].scrollIntoView({ block: 'nearest' });
+    };
+    const removeRow = (row: HTMLElement) => {
+      const idx = rowsEl().indexOf(row);
+      row.remove();
+      setActive(idx);
+      refreshSel();
+      if (!rowsEl().length) location.reload();
+    };
+    const setRow = async (row: HTMLElement, body: Record<string, unknown>) => {
+      const { ok, out } = await post('/api/panel/kontakty/kategorie', { ids: [row.dataset.id], ...body });
+      if (!ok) return say(out.error ?? 'Nie udało się zapisać.', false);
+      removeRow(row);
+    };
+
+    list.addEventListener('change', (e) => {
+      const sel = (e.target as HTMLElement).closest<HTMLSelectElement>('select.row-cat');
+      const row = sel?.closest<HTMLElement>('.qrow');
+      if (sel && row && sel.value) void setRow(row, { category: sel.value });
+    });
+    list.addEventListener('click', async (e) => {
+      const target = e.target as HTMLElement;
+      const row = target.closest<HTMLElement>('.qrow');
+      if (!row) return;
+      setActive(rowsEl().indexOf(row), false);
+      if (target.closest('[data-accept]')) return setRow(row, { accept: true });
+      const dom = target.closest<HTMLElement>('[data-domain-btn]')?.dataset.domainBtn;
+      if (dom) {
+        const domSel = document.getElementById('dom-cat') as HTMLSelectElement;
+        const category = domSel.value;
+        const label = domSel.selectedOptions[0]?.textContent ?? category;
+        if (!confirm(`Ustawić kategorię „${label}” dla wszystkich niezweryfikowanych z @${dom}?`)) return;
+        const { ok, out } = await post('/api/panel/kontakty/kategorie', { filter: { domain: dom, verified: 'nie' }, category });
+        if (!ok) return say(out.error ?? 'Nie udało się zapisać.', false);
+        say(`Zapisano dla ${out.changed} adresów z @${dom}. Odświeżam.`, true);
+        setTimeout(() => location.reload(), 800);
+      }
+    });
+
+    document.querySelectorAll<HTMLButtonElement>('[data-accept-all]').forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        const cat = btn.dataset.acceptAll;
+        if (!confirm(`Zatwierdzić kategorię „${btn.dataset.label}” dla ${btn.dataset.n} niezweryfikowanych kontaktów z tą propozycją?`)) return;
+        btn.disabled = true;
+        const { ok, out } = await post('/api/panel/kontakty/kategorie', { filter: { proposal: cat, verified: 'nie' }, accept: true });
+        say(ok ? `Zatwierdzono: ${out.changed}. Odświeżam.` : out.error ?? 'Błąd zapisu.', ok);
+        if (ok) setTimeout(() => location.reload(), 800);
+        else btn.disabled = false;
+      }),
+    );
+
+    document.getElementById('bulk-set')?.addEventListener('click', async () => {
+      const ids = picked();
+      const category = (document.getElementById('bulk-cat') as HTMLSelectElement).value;
+      if (!ids.length) return say('Najpierw zaznacz wiersze.', false);
+      if (!category) return say('Wybierz kategorię.', false);
+      const { ok, out } = await post('/api/panel/kontakty/kategorie', { ids, category });
+      say(ok ? `Zapisano: ${out.changed}. Odświeżam.` : out.error ?? 'Błąd zapisu.', ok);
+      if (ok) setTimeout(() => location.reload(), 600);
+    });
+    document.getElementById('bulk-accept')?.addEventListener('click', async () => {
+      const ids = picked();
+      if (!ids.length) return say('Najpierw zaznacz wiersze.', false);
+      const { ok, out } = await post('/api/panel/kontakty/kategorie', { ids, accept: true });
+      say(ok ? `Zatwierdzono: ${out.changed}. Odświeżam.` : out.error ?? 'Błąd zapisu.', ok);
+      if (ok) setTimeout(() => location.reload(), 600);
+    });
+
+    document.addEventListener('keydown', (e) => {
+      const t = e.target as HTMLElement;
+      if (['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON', 'A', 'SUMMARY'].includes(t.tagName)) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const rows = rowsEl();
+      const row = rows[active];
+      if (!row) return;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setActive(active + 1);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setActive(active - 1);
+      } else if (e.key === ' ') {
+        e.preventDefault();
+        const box = row.querySelector<HTMLInputElement>('input.pick');
+        if (box) box.checked = !box.checked;
+        refreshSel();
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        row.querySelector<HTMLButtonElement>('[data-accept]')?.click();
+      } else if (keys[e.key]) {
+        void setRow(row, { category: keys[e.key] });
+      }
+    });
+    setActive(0, false);
+  }
+
+  // ---------- Widok „do usunięcia” ----------
+  document.getElementById('restore')?.addEventListener('click', async () => {
+    const ids = picked();
+    if (!ids.length) return say('Zaznacz kontakty.', false);
+    const { ok, out } = await post('/api/panel/kontakty/kategorie', { ids, category: 'nieprzypisany' });
+    say(ok ? `Przywrócono: ${out.changed}. Odświeżam.` : out.error ?? 'Błąd zapisu.', ok);
+    if (ok) setTimeout(() => location.reload(), 600);
+  });
+  document.getElementById('purge')?.addEventListener('click', async () => {
+    const ids = picked();
+    if (!ids.length) return say('Zaznacz kontakty.', false);
+    if (!confirm(`Trwale usunąć ${ids.length} kontaktów? Tego nie da się cofnąć.`)) return;
+    const { ok, out } = await post('/api/panel/kontakty/usun', { ids, potwierdzenie: true });
+    say(ok ? `Usunięto: ${out.deleted}. Pominięto: ${out.pominiete}.` : out.error ?? 'Błąd usuwania.', ok);
+    if (ok) setTimeout(() => location.reload(), 900);
+  });
+</script>
+
+<style>
+  tr.qrow.active td { background: #eaf3fb; }
+  tr.qrow.active td:first-child { box-shadow: inset 3px 0 0 #0F75BC; }
+  .chip-group { display: inline-flex; align-items: center; gap: 6px; margin-right: 6px; }
+  .c-akcje .row-cat { width: auto; min-width: 0; padding: 3px 6px; font-size: 13px; margin: 0 6px; }
+</style>

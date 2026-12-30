@@ -411,34 +411,38 @@
   background: #fbeaea;
   color: #9b2c2c;
 }
-/* Kategorie kontaktów (contacts.category) */
+/* Kategorie kontaktów MAS (contacts.category) */
 .badge.kat-nieprzypisany {
   background: #eef1f3;
   color: #56636d;
 }
-.badge.kat-klient {
-  background: #eaf6e3;
-  color: #1d7a44;
+.badge.kat-media {
+  background: #f3ecfb;
+  color: #5b3a8c;
 }
 .badge.kat-urzad {
   background: #e8f1fb;
   color: #1f5a93;
 }
-.badge.kat-wykonawca {
-  background: #f3ecfb;
-  color: #5b3a8c;
-}
-.badge.kat-partner {
+.badge.kat-instytucja {
   background: #e6f4f7;
   color: #1c5f72;
 }
-.badge.kat-dostawca {
+.badge.kat-szkola {
+  background: #eaf6e3;
+  color: #1d7a44;
+}
+.badge.kat-rada_dzielnicy {
   background: #fff4e0;
   color: #8a5300;
 }
-.badge.kat-pracownik {
+.badge.kat-partner {
   background: #e6eef9;
   color: #22466a;
+}
+.badge.kat-mieszkaniec {
+  background: #eaf3fb;
+  color: #0c5e98;
 }
 .badge.kat-prywatny {
   background: #fbeaea;
