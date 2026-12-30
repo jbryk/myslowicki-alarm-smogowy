@@ -1,10 +1,10 @@
 ---
-tytul: "Mobilne Płuca stanęły w Mysłowicach. 5 stycznia briefing prasowy"
+tytul: Mobilne Płuca stanęły w Mysłowicach. 5 stycznia briefing prasowy
 data: 2026-12-30
-obraz: "/prace/mobilne-pluca-2026.jpg"
-opis: "Przy stacji pogotowia na ul. Mikołowskiej można zobaczyć, czym oddychamy. Płuca zostaną z nami do 26 stycznia, a 5 stycznia o 9:00 zapraszamy media na briefing."
+opis: Przy stacji pogotowia na ul. Mikołowskiej można zobaczyć, czym oddychamy. Płuca zostaną z nami do 26 stycznia, a 5 stycznia o 9:00 zapraszamy media na briefing.
+obraz: /prace/mobilne-pluca-2026.jpg
+autor: Mysłowicki Alarm Smogowy
 ---
-
 ![Mobilne Płuca przy ul. Mikołowskiej w Mysłowicach, jeszcze białe](/prace/mobilne-pluca-2026.jpg)
 
 Przy stacji Wojewódzkiego Pogotowia Ratunkowego, **ul. Mikołowska 50L**, stanęły
