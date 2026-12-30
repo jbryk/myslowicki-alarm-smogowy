@@ -39,8 +39,6 @@ Jerzy Bryk, Piotr Grabowski i Aleksandra Nowicka z Mysłowickiego Alarmu Smogowe
 oraz Dagmara Gliwińska z Fundacji Ziemia Ukochana, która opowie o powstającym
 filmie edukacyjnym o smogu.
 
-Redakcje prosimy o potwierdzenie obecności: tel. **501 970 766**.
-
 ## Dla szkół i przedszkoli
 
 Polski Alarm Smogowy udostępnia bezpłatne
