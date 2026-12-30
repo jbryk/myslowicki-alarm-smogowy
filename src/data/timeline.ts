@@ -11,7 +11,7 @@ export interface Wydarzenie {
 }
 
 export const wydarzenia: Wydarzenie[] = [
-  { rok: '2017', data: '10 stycznia 2017', tytul: 'Powstaje Mysłowicki Alarm Smogowy', opis: 'Grupa nieformalna mieszkańców niegodzących się na życie w smogu. Założyciele: Jerzy Bryk i Piotr Grabowski.', kat: 'Start', kamien: true },
+  { rok: '2017', data: '10 stycznia 2017', tytul: 'Powstaje Mysłowicki Alarm Smogowy', opis: 'Grupa nieformalna mieszkańców niegodzących się na życie w smogu. Założyciele: Jerzy Bryk, Piotr Grabowski i Aleksandra Nowicka.', kat: 'Start', kamien: true },
   { rok: '2017', data: 'styczeń 2017', tytul: 'Mapa kominów', opis: 'Internetowa mapa, na której mieszkańcy oznaczają posesje emitujące dym — w kilka tygodni ponad 130 punktów.', kat: 'Akcja' },
   { rok: '2017', data: '16 listopada 2017', tytul: 'Tablice edukacyjne dla szkół', opis: 'Prezentacja w Urzędzie Miasta i przekazanie tablic jednostkom miejskim.', kat: 'Edukacja' },
   { rok: '2017', data: '23 listopada 2017', tytul: 'I Mysłowickie Rozmowy o Czystym Powietrzu', opis: 'Spotkanie z mieszkańcami i władzami miasta. Ruszają kontrole palenisk przez Straż Miejską.', kat: 'Spotkanie', kamien: true },
