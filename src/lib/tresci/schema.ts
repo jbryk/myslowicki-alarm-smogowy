@@ -32,6 +32,28 @@ const NIEBEZPIECZNE_HTML = new RegExp(
   'i',
 );
 
+// Jedyny dozwolony iframe: film z YouTube (tryb bez śledzenia), tylko z atrybutami w cudzysłowach z tej listy.
+const FILM_YOUTUBE =
+  /<iframe src="https:\/\/www\.youtube-nocookie\.com\/embed\/[\w-]{6,20}"(?:\s+(?:title|loading|allow|width|height|referrerpolicy)="[^"<>]*"|\s+allowfullscreen(?:="")?)*\s*>\s*<\/iframe>/g;
+
+/** Encje HTML (&#106; &#x6a; &colon; …) na znaki, żeby nie dało się nimi ukryć adresu javascript:. */
+const bezEncji = (s: string) =>
+  s
+    .replace(/&#x([0-9a-f]{1,6});?/gi, (_m, h: string) => znak(parseInt(h, 16)))
+    .replace(/&#(\d{1,7});?/g, (_m, d: string) => znak(parseInt(d, 10)))
+    .replace(/&colon;/gi, ':')
+    .replace(/&(tab|newline);/gi, '')
+    .replace(/&lpar;/gi, '(');
+const znak = (n: number) => (n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : '');
+
+/** Czy treść zawiera niedozwolony HTML albo adres wykonujący kod. Film z YouTube jest dozwolony. */
+export function niebezpiecznaTresc(tekst: string): boolean {
+  const t = tekst.replace(FILM_YOUTUBE, ' film ');
+  const jawna = bezEncji(t);
+  // Przeglądarka pomija znaki sterujące w adresie (java\tscript:), więc sprawdzamy też wersję bez nich.
+  return [t, jawna, jawna.replace(/[\u0000-\u001f\u007f]/g, '')].some((s) => NIEBEZPIECZNE_HTML.test(s));
+}
+
 export interface Aktualnosc {
   tytul: string;
   data: string;
@@ -76,7 +98,7 @@ export function walidujAktualnosc(input: Record<string, unknown>): { value?: Akt
   if (autor.length > 100) errors.push('Autor: maks. 100 znaków.');
   if (!body) errors.push('Treść aktualności nie może być pusta.');
   if (body.length > 60000) errors.push('Treść: maks. 60 000 znaków.');
-  if (NIEBEZPIECZNE_HTML.test(body)) errors.push('Treść zawiera niedozwolony kod HTML (np. script lub iframe). Usuń go.');
+  if (niebezpiecznaTresc(body)) errors.push('Treść zawiera niedozwolony kod HTML (np. script). Z osadzeń dozwolony jest tylko film z YouTube.');
 
   if (errors.length) return { errors };
   return { value: { tytul, data, opis, obraz, autor, body }, errors };
@@ -139,7 +161,7 @@ export function walidujOsCzasu(input: unknown): { value?: Wydarzenie[]; errors: 
     if (!opis || opis.length > 800) errors.push(`${nr}: opis jest wymagany (do 800 znaków).`);
     if (!(KATEGORIE as readonly string[]).includes(kat)) errors.push(`${nr}: wybierz kategorię z listy.`);
     if (w.kamien !== undefined && typeof w.kamien !== 'boolean') errors.push(`${nr}: pole kamienia milowego musi być tak/nie.`);
-    if (NIEBEZPIECZNE_HTML.test(`${data}${tytul}${opis}`)) errors.push(`${nr}: niedozwolony kod HTML.`);
+    if (niebezpiecznaTresc(`${data} ${tytul} ${opis}`)) errors.push(`${nr}: niedozwolony kod HTML.`);
     if (errors.length === before) {
       const e: Wydarzenie = { rok, data, tytul, opis, kat: kat as Wydarzenie['kat'] };
       if (w.kamien === true) e.kamien = true;

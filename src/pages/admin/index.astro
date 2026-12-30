@@ -19,7 +19,7 @@ const ERRORS: Record<string, string> = {
     <h1 class="p-h1">Logowanie do panelu</h1>
     {q.has('haslo') && <div class="p-alert ok">Hasło ustawione – zaloguj się.</div>}
     {error && ERRORS[error] && <div class="p-alert err">{ERRORS[error]}</div>}
-    <p class="p-sub">Wpisz służbowy e-mail i hasło. W kolejnym kroku podasz kod z wiadomości.</p>
+    <p class="p-sub">Wpisz swój e-mail i hasło. W kolejnym kroku podasz kod z wiadomości.</p>
     <form method="post" action="/api/panel/login" class="p-grid">
       <input type="hidden" name="action" value="password" />
       <label>

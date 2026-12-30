@@ -102,7 +102,7 @@ export function contactWhere(filter: ContactFilter, start = 1): { sql: string; p
 /** Powód pominięcia po stronie SQL. Kolejność WHEN musi odpowiadać marketabilityReason() z model.ts. */
 const REASON_SQL = `case
   when c.category in ('prywatny','do_usuniecia') then 'kategoria'
-${REQUIRE_CONSENT ? "\n  when not c.consent_marketing then 'brak_zgody'" : ''}
+  when not c.consent_marketing${REQUIRE_CONSENT ? '' : " and c.category in ('nieprzypisany','mieszkaniec')"} then 'brak_zgody'
   when c.unsubscribed_at is not null then 'wypisany'
   when c.suppressed_reason is not null then 'zablokowany'
   else 'ok' end`;

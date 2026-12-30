@@ -1,14 +1,31 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { appSecret } from './secret';
+import { env, one } from '../panel/db';
 
 // Token wypisu z listy: `<contact_id>.<HMAC-SHA256(UNSUB_SECRET, contact_id)>`.
-// Bez zapisu w bazie. Zmiana UNSUB_SECRET unieważnia wszystkie wysłane linki.
+// Klucz: zmienna UNSUB_SECRET albo losowy z tabeli app_secrets (migracja 004). Jego zmiana unieważnia wysłane linki.
+// Przed unsubToken/verifyUnsubToken trzeba raz wywołać loadUnsubSecret().
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HEX64_RE = /^[0-9a-f]{64}$/i;
 
+let cached: string | null = null;
+
+/** Wczytuje klucz podpisu (raz na instancję). Rzuca błąd, gdy go nie ma, żeby nie wysłać maili bez działającego wypisu. */
+export async function loadUnsubSecret(): Promise<void> {
+  if (cached) return;
+  const own = env('UNSUB_SECRET');
+  if (own && own.length >= 32) {
+    cached = own;
+    return;
+  }
+  const row = await one<{ value: string }>("select value from app_secrets where name = 'UNSUB_SECRET'");
+  if (!row || row.value.length < 32) throw new Error('Brak klucza linków wypisu. Uruchom migracje: Ustawienia → Baza danych.');
+  cached = row.value;
+}
+
 function secret(): string {
-  return appSecret('UNSUB_SECRET', 32);
+  if (!cached) throw new Error('Klucz linków wypisu nie został wczytany (loadUnsubSecret).');
+  return cached;
 }
 
 function sign(contactId: string): string {

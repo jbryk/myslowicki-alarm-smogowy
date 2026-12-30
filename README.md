@@ -40,7 +40,7 @@ Aby pracować nad panelem lokalnie, podaj zmienne z tabeli poniżej (np. w pliku
 | `GITHUB_CONTENT_TOKEN` | tak (edycja strony) | token GitHub do zapisu aktualności i osi czasu |
 | `NADAWCA_ADRES` | zalecana | adres pocztowy MAS w stopce wysyłek (dane nadawcy w wiadomościach handlowych); bez niego stopka ma tylko nazwę i e-mail |
 | `IP_SALT` | zalecana | sól do skrótów adresów IP w limitach (bez niej wyprowadzana z `DATABASE_URL`) |
-| `UNSUB_SECRET` | tak w produkcji (min. 32 znaki) | klucz podpisu linków wypisu; zmiana unieważnia wysłane linki. Bez niego w produkcji wysyłka i wypis zgłaszają błąd (nie wyprowadzamy go z `DATABASE_URL`) |
+| `UNSUB_SECRET` | nie | klucz podpisu linków wypisu; domyślnie losowy, zapisany w bazie (tabela `app_secrets`, migracja 004). Zmiana unieważnia wysłane linki |
 | `LOGIN_CODE_SECRET` | zalecana | klucz do skrótów kodów logowania (bez niego wyprowadzany z `DATABASE_URL`) |
 | `CONTACT_TO` | nie | adres biura, na który idą zgłoszenia z formularza `/kontakt/` (domyślnie adres nadawcy MAS) |
 | `MARKETING_FROM` | nie | nadawca wysyłek (domyślnie „Mysłowicki Alarm Smogowy <kontakt@…>”) |
@@ -75,7 +75,7 @@ Kolejne osoby dodaje administrator w **Ustawienia → Zespół**.
 
 1. Załóż konto w [Resend](https://resend.com) i dodaj domenę `myslowicki-alarm-smogowy.pl`.
 2. Resend pokaże rekordy DNS do dodania u dostawcy domeny (rekordy DKIM typu TXT, SPF dla subdomeny
-   wysyłkowej i ewentualnie MX). Dodaj je dokładnie tak, jak podano, poczekaj na weryfikację
+   wysyłkowej ). NIE dodawaj rekordu MX dla `@` (odbiór poczty w Resend): przejąłby skrzynkę kontakt@. Poczekaj na weryfikację
    (status „Verified”). Zalecane jest też rekord DMARC (TXT `_dmarc`), np. `v=DMARC1; p=none; rua=mailto:kontakt@myslowicki-alarm-smogowy.pl`.
 3. Utwórz klucz API (uprawnienie do wysyłania) i wpisz go jako `RESEND_API_KEY`.
 4. Webhook: Resend → Webhooks → dodaj endpoint `https://myslowicki-alarm-smogowy.pl/api/resend/webhook`
@@ -136,7 +136,7 @@ z nagłówkiem Reply-To ustawionym na adres osoby piszącej).
 ## Do dokończenia
 
 - Zgoda na kontakt w formularzu `/kontakt/` (pole zgody RODO) — decyzja właściciela.
-- Ustalenie zasad wysyłek (`REQUIRE_CONSENT` i lista kategorii wykluczonych w `src/lib/kontakty/model.ts`) — decyzja właściciela.
+- Zasady wysyłek: kontakty „Nieprzypisany” i „Mieszkaniec” dostają wiadomości tylko ze zgodą, „Prywatny” i „Do usunięcia” nigdy (`src/lib/kontakty/model.ts`).
 - Powiązanie zgłoszeń z kartami kontaktów (`inquiries.contact_id`).
 - Stronicowanie listy zapytań (dziś pierwsze 50 wyników).
 - Stary edytor `/cms/` (Sveltia) równolegle z panelem — do wyłączenia, gdy panel będzie sprawdzony na produkcji.

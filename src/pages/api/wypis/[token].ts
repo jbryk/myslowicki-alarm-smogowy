@@ -1,24 +1,14 @@
 import type { APIRoute } from 'astro';
 import { q, one } from '../../../lib/panel/db';
-import { verifyUnsubToken } from '../../../lib/wspolne/unsub-token';
+import { loadUnsubSecret, verifyUnsubToken } from '../../../lib/wspolne/unsub-token';
 
-// Wypis z wiadomości handlowych.
+// Wypis z wiadomości MAS.
 // GET  – tylko przekierowanie na stronę potwierdzenia, bez zmiany stanu (filtry poczty klikają GET).
 // POST – zmiana stanu. One-Click (List-Unsubscribe-Post) dostaje 200, formularz na stronie dostaje 303.
 // Brak sprawdzenia sameOrigin: klienty poczty wysyłają POST z zewnątrz.
 export const prerender = false;
 
 const TEXT = { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex, nofollow' };
-
-function checkToken(token: string | undefined): string | null {
-  try {
-    return verifyUnsubToken(token ?? '');
-  } catch {
-    // Brak UNSUB_SECRET: nie przetwarzamy niczego.
-    console.error('wypis: brak lub zbyt krótki UNSUB_SECRET');
-    return null;
-  }
-}
 
 export const GET: APIRoute = async ({ params, redirect }) => {
   const token = params.token ?? '';
@@ -27,9 +17,19 @@ export const GET: APIRoute = async ({ params, redirect }) => {
 
 export const POST: APIRoute = async ({ params, request, redirect }) => {
   const token = params.token ?? '';
-  const contactId = checkToken(token);
   const body = await request.text().catch(() => '');
   const oneClick = new URLSearchParams(body).get('List-Unsubscribe') === 'One-Click';
+
+  let contactId: string | null;
+  try {
+    await loadUnsubSecret();
+    contactId = verifyUnsubToken(token);
+  } catch {
+    // Baza niedostępna: 500, żeby klient poczty ponowił próbę (400 oznaczałoby zły link).
+    console.error('wypis: nie udało się wczytać klucza podpisu');
+    if (oneClick) return new Response('Błąd serwera.', { status: 500, headers: TEXT });
+    return redirect(`/wypis/${encodeURIComponent(token)}/?blad=1`, 303);
+  }
 
   if (!contactId) {
     if (oneClick) return new Response('Link jest nieprawidłowy.', { status: 400, headers: TEXT });

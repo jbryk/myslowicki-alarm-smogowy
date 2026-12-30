@@ -17,7 +17,7 @@ const q = Astro.url.searchParams;
           Jeśli ten adres należy do zespołu, za chwilę dostaniesz e-mail z linkiem do ustawienia hasła. Link działa 20 minut. Sprawdź też folder spam.
         </div>
       ) : (
-        <p class="p-sub">Wpisz służbowy e-mail. Wyślemy link, pod którym ustawisz nowe hasło.</p>
+        <p class="p-sub">Wpisz swój e-mail. Wyślemy link, pod którym ustawisz nowe hasło.</p>
       )
     }
     {q.get('blad') === 'link' && <div class="p-alert err">Link wygasł albo został już użyty. Poproś o nowy.</div>}

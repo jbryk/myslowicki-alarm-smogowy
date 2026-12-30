@@ -54,6 +54,12 @@ export const CATEGORY_BY_KEY: Record<string, ContactCategory> = Object.fromEntri
 /** Kategorie, których NIGDY nie wysyłamy (sprawdzane przy potwierdzeniu i przy każdej porcji). */
 export const NEVER_MARKETED: readonly ContactCategory[] = ['prywatny', 'do_usuniecia'];
 
+/**
+ * Kategorie, do których piszemy TYLKO ze zgodą: osoby prywatne i kontakty, których nikt jeszcze nie sprawdził.
+ * Media, urzędy, instytucje, szkoły, rady dzielnic i partnerzy dostają informacje na adresy służbowe.
+ */
+export const CONSENT_CATEGORIES: readonly ContactCategory[] = ['nieprzypisany', 'mieszkaniec'];
+
 export const CONTACT_SOURCES = ['google', 'google_inne', 'crm', 'csv', 'vcard', 'formularz', 'reczne'] as const;
 export type ContactSource = (typeof CONTACT_SOURCES)[number];
 
@@ -123,9 +129,8 @@ export const SKIP_REASON_LABELS: Record<SkipReason, string> = {
 };
 
 /**
- * Czy wysyłka wymaga zgody marketingowej. Wartość przeniesiona z wzoru bez zmian (false).
+ * Czy wysyłka wymaga zgody od WSZYSTKICH kategorii. Przy false zgody wymagają tylko CONSENT_CATEGORIES.
  * Wypis, blokada (odbicie, skarga) i kategorie z NEVER_MARKETED obowiązują zawsze.
- * Do potwierdzenia przez właściciela MAS przed pierwszą wysyłką (zob. raport wdrożenia).
  */
 export const REQUIRE_CONSENT = false;
 
@@ -134,13 +139,13 @@ export type MarketabilityInput = Pick<Contact, 'consent_marketing' | 'unsubscrib
 /** Powód, dla którego kontakt NIE jest marketowalny, albo null, gdy można go wysłać. Kolejność ma znaczenie. */
 export function marketabilityReason(c: MarketabilityInput): SkipReason | null {
   if (NEVER_MARKETED.includes(c.category)) return 'kategoria';
-  if (REQUIRE_CONSENT && !c.consent_marketing) return 'brak_zgody';
+  if ((REQUIRE_CONSENT || CONSENT_CATEGORIES.includes(c.category)) && !c.consent_marketing) return 'brak_zgody';
   if (c.unsubscribed_at) return 'wypisany';
   if (c.suppressed_reason) return 'zablokowany';
   return null;
 }
 
-/** Warunek wysyłki: consent_marketing && !unsubscribed_at && !suppressed_reason && category ∉ {prywatny, do_usuniecia}. */
+/** Czy do kontaktu można wysłać wiadomość (zob. marketabilityReason). */
 export function isMarketable(c: MarketabilityInput): boolean {
   return marketabilityReason(c) === null;
 }

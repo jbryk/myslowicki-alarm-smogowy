@@ -1,3 +1,4 @@
+import { loadUnsubSecret } from '../wspolne/unsub-token';
 import { env, one, q, withTx } from '../panel/db';
 import {
   marketabilityReason,
@@ -73,7 +74,7 @@ const CAMPAIGN_COLS = `id, created_at, updated_at, created_by, name, subject, bo
   status, content_hash, confirmed_at, confirmed_by, recipients_total, lock_until, stop_reason, finished_at`;
 
 /** Warunek marketowalności dla tabeli `contacts` z aliasem `c` (zgodny z marketabilityReason). */
-const MARKETABLE_SQL = `${REQUIRE_CONSENT ? 'c.consent_marketing and ' : ''}c.unsubscribed_at is null and c.suppressed_reason is null
+const MARKETABLE_SQL = `${REQUIRE_CONSENT ? 'c.consent_marketing' : "(c.consent_marketing or c.category not in ('nieprzypisany','mieszkaniec'))"} and c.unsubscribed_at is null and c.suppressed_reason is null
   and c.category not in ('prywatny','do_usuniecia')`;
 
 /** Początek bieżącego dnia w Europe/Warsaw jako timestamptz. */
@@ -319,6 +320,7 @@ export async function campaignStats(id: string) {
 
 /** Wysyła test na adres admina (temat z [TEST]). Nic nie zapisuje w bazie. */
 export async function sendTest(id: string, toEmail: string): Promise<void> {
+  await loadUnsubSecret();
   const c = await getCampaign(id);
   if (!c) throw new WysylkiError('Nie znaleziono wysyłki.', 404);
   const email = normalizeEmail(toEmail);
@@ -671,6 +673,7 @@ async function runLocked(c: CampaignRow, max: number, category: ContactCategory 
  * Ponawia zlecone partie tym samym Idempotency-Key. Sprawdza limity dzienne (Europe/Warsaw) i hamulec.
  */
 export async function runPorcja(id: string, opts: { maxRecipients?: number; category?: ContactCategory } = {}): Promise<PorcjaResult> {
+  await loadUnsubSecret(); // bez klucza linki wypisu nie działałyby, więc nie wysyłamy
   const max = intParam(opts.maxRecipients, 200, 1, 200);
   const c = await getCampaign(id);
   if (!c) throw new WysylkiError('Nie znaleziono wysyłki.', 404);
