@@ -38,6 +38,7 @@ export const wydarzenia: Wydarzenie[] = [
   { rok: '2026', data: '15 kwietnia 2026', tytul: 'Konferencja „Smogowi mówimy NIE!”', opis: 'Finał akcji edukacyjnej w ramach grantu „Nasze powietrze”: naukowcy, samorząd i młodzież razem o czystym powietrzu.', kat: 'Spotkanie', kamien: true },
   { rok: '2026', data: '2026', tytul: 'Nowa strona internetowa', opis: 'Uruchomienie domeny myslowicki-alarm-smogowy.pl i nowoczesnej strony ruchu.', kat: 'Start' },
   { rok: '2026', data: 'październik 2026', tytul: 'Grant „Nasze Powietrze” na film o smogu', opis: 'Dotacja w 10. edycji programu Polskiego Alarmu Smogowego, zdobyta razem z Fundacją Ziemia Ukochana. Powstają film edukacyjny i cztery krótkie spoty o powietrzu w Mysłowicach.', kat: 'Edukacja' },
+  { rok: '2026', data: 'grudzień 2026', tytul: 'Zostało około 450 kopciuchów', opis: 'Tyle kotłów pozaklasowych jest we wszystkich budynkach w Mysłowicach według Centralnej Ewidencji Emisyjności Budynków. To o około 90% mniej niż w 2018 roku. Od 1 stycznia 2026 nie wolno ich używać.', kat: 'Pomiary', kamien: true },
   { rok: '2026', data: 'grudzień 2026', tytul: 'Mobilne Płuca wracają do Mysłowic', opis: 'Instalacja kampanii „Zobacz, czym oddychasz” stoi przy Wojewódzkim Pogotowiu Ratunkowym, ul. Mikołowska 50L, do 26 stycznia 2027. Transmisja na żywo przez całą dobę.', kat: 'Akcja', kamien: true },
 ];
 
