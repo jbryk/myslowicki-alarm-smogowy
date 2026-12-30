@@ -1,0 +1,44 @@
+---
+import PanelLayout from '../../components/panel/PanelLayout.astro';
+import { getUser } from '../../lib/panel/auth';
+
+// Logowanie do panelu: e-mail + hasło, potem kod z e-maila (src/pages/api/panel/login.ts).
+export const prerender = false;
+if (await getUser(Astro.cookies)) return Astro.redirect('/panel/');
+const q = Astro.url.searchParams;
+const error = q.get('blad');
+const ERRORS: Record<string, string> = {
+  dane: 'Nieprawidłowy e-mail lub hasło.',
+  limit: 'Za dużo prób, spróbuj za kwadrans.',
+  sesja: 'Sesja logowania wygasła – zaloguj się ponownie.',
+};
+---
+
+<PanelLayout title="Logowanie">
+  <div class="login p-card">
+    <h1 class="p-h1">Logowanie do panelu</h1>
+    {q.has('haslo') && <div class="p-alert ok">Hasło ustawione – zaloguj się.</div>}
+    {error && ERRORS[error] && <div class="p-alert err">{ERRORS[error]}</div>}
+    <p class="p-sub">Wpisz służbowy e-mail i hasło. W kolejnym kroku podasz kod z wiadomości.</p>
+    <form method="post" action="/api/panel/login" class="p-grid">
+      <input type="hidden" name="action" value="password" />
+      <label>
+        <span class="p-label">E-mail</span>
+        <input class="p-input" type="email" name="email" required autocomplete="username" placeholder="adres@przyklad.pl" autofocus />
+      </label>
+      <label>
+        <span class="p-label">Hasło</span>
+        <input class="p-input" type="password" name="password" required autocomplete="current-password" />
+      </label>
+      <button class="p-btn" type="submit">Dalej</button>
+    </form>
+    <p class="p-help"><a href="/admin/haslo/">Nie pamiętasz hasła? Ustaw nowe</a></p>
+  </div>
+</PanelLayout>
+
+<style>
+  .login {
+    max-width: 440px;
+    margin: 8vh auto 0;
+  }
+</style>

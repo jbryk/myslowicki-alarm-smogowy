@@ -1,0 +1,127 @@
+---
+import PanelLayout from '../../components/panel/PanelLayout.astro';
+import { getUser } from '../../lib/panel/auth';
+export const prerender = false;
+const user = await getUser(Astro.cookies);
+if (!user) return Astro.redirect('/admin/');
+const isAdmin = user.role === 'admin';
+---
+
+<PanelLayout title="Baza danych" user={user} active="baza">
+  <h1 class="p-h1">Baza danych</h1>
+  <p class="p-sub">Migracje dodają tabele i kolumny potrzebne nowym funkcjom. Uruchamiaj je po wdrożeniu nowego pliku w <code>db/migrations</code>.</p>
+
+  {
+    !isAdmin ? (
+      <section class="p-card">
+        <p class="muted">Tę stronę widzi tylko administrator.</p>
+      </section>
+    ) : (
+      <section class="p-card">
+        <div class="p-between">
+          <h2 class="h2">Migracje</h2>
+          <button class="p-btn" type="button" id="run" disabled>Uruchom migracje</button>
+        </div>
+        <p class="muted small">Każda migracja działa w osobnej transakcji. Po pierwszym błędzie zatrzymuje się i nie rusza kolejnych.</p>
+        <div class="p-alert err" id="err" hidden />
+        <p class="muted" id="status">Wczytywanie…</p>
+        <ul class="mig-list" id="list" />
+        <p class="msg muted small" id="msg" />
+      </section>
+    )
+  }
+</PanelLayout>
+
+<script>
+  const run = document.getElementById('run') as HTMLButtonElement | null;
+  if (run) {
+      const status = document.getElementById('status')!;
+      const list = document.getElementById('list')!;
+      const msg = document.getElementById('msg')!;
+      const err = document.getElementById('err')!;
+
+      const showError = (text: string) => {
+        err.textContent = text;
+        err.hidden = false;
+      };
+      const clearError = () => {
+        err.textContent = '';
+        err.hidden = true;
+      };
+
+      const renderList = (applied: { name: string; applied_at: string }[], pending: string[]) => {
+        list.replaceChildren();
+        for (const a of applied) {
+          const li = document.createElement('li');
+          li.textContent = `✓ ${a.name} – zastosowana ${a.applied_at.slice(0, 16).replace('T', ' ')}`;
+          list.appendChild(li);
+        }
+        for (const name of pending) {
+          const li = document.createElement('li');
+          li.className = 'pending';
+          li.textContent = `○ ${name} – oczekuje`;
+          list.appendChild(li);
+        }
+        if (!applied.length && !pending.length) list.textContent = 'Brak plików migracji.';
+      };
+
+      const load = async () => {
+        status.textContent = 'Wczytywanie…';
+        const res = await fetch('/api/panel/migracje', { headers: { accept: 'application/json' } });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          status.textContent = '';
+          showError(data.error ?? 'Nie udało się wczytać listy migracji.');
+          return;
+        }
+        clearError();
+        status.textContent = data.pending.length ? `Oczekujące migracje: ${data.pending.length}.` : 'Wszystkie migracje zastosowane.';
+        renderList(data.applied, data.pending);
+        run.disabled = data.pending.length === 0;
+      };
+
+      run.addEventListener('click', async () => {
+        if (!confirm('Uruchomić oczekujące migracje w bazie produkcyjnej?')) return;
+        run.disabled = true;
+        msg.textContent = 'Trwa uruchamianie…';
+        clearError();
+        try {
+          const res = await fetch('/api/panel/migracje', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data.ok) {
+            msg.textContent = data.applied.length ? `Zastosowano: ${data.applied.join(', ')}.` : 'Nic nowego do zastosowania.';
+          } else {
+            const done = Array.isArray(data.applied) && data.applied.length ? ` Zastosowano wcześniej: ${data.applied.join(', ')}.` : '';
+            showError((data.error ?? 'Migracje nie zostały uruchomione.') + done);
+            msg.textContent = '';
+          }
+        } catch {
+          showError('Brak połączenia z serwerem. Migracje mogły nie zostać uruchomione – sprawdź listę poniżej.');
+          msg.textContent = '';
+        }
+        await load().catch(() => showError('Brak połączenia z serwerem.'));
+      });
+
+      load().catch(() => showError('Brak połączenia z serwerem.'));
+  }
+</script>
+
+<style>
+  .mig-list {
+    list-style: none;
+    padding: 0;
+    margin: 0.8rem 0 0;
+    font-family: ui-monospace, Menlo, Consolas, monospace;
+    font-size: 0.88rem;
+  }
+  .mig-list li {
+    padding: 0.35rem 0;
+    border-bottom: 1px solid var(--line, #e5e7eb);
+  }
+  .mig-list li.pending {
+    font-weight: 600;
+  }
+  .p-alert[hidden] {
+    display: none;
+  }
+</style>

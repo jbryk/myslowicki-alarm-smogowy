@@ -1,0 +1,41 @@
+---
+import PanelLayout from '../../../components/panel/PanelLayout.astro';
+import { getUser } from '../../../lib/panel/auth';
+
+// Prośba o link do ustawienia hasła. Odpowiedź jest zawsze ta sama (nie zdradzamy, kto jest w zespole).
+export const prerender = false;
+if (await getUser(Astro.cookies)) return Astro.redirect('/panel/');
+const q = Astro.url.searchParams;
+---
+
+<PanelLayout title="Ustaw hasło">
+  <div class="login p-card">
+    <h1 class="p-h1">Ustaw hasło</h1>
+    {
+      q.has('wyslano') ? (
+        <div class="p-alert ok">
+          Jeśli ten adres należy do zespołu, za chwilę dostaniesz e-mail z linkiem do ustawienia hasła. Link działa 20 minut. Sprawdź też folder spam.
+        </div>
+      ) : (
+        <p class="p-sub">Wpisz służbowy e-mail. Wyślemy link, pod którym ustawisz nowe hasło.</p>
+      )
+    }
+    {q.get('blad') === 'link' && <div class="p-alert err">Link wygasł albo został już użyty. Poproś o nowy.</div>}
+    <form method="post" action="/api/panel/login" class="p-grid">
+      <input type="hidden" name="action" value="reset" />
+      <label>
+        <span class="p-label">E-mail</span>
+        <input class="p-input" type="email" name="email" required autocomplete="username" placeholder="adres@przyklad.pl" autofocus />
+      </label>
+      <button class="p-btn" type="submit">Wyślij link</button>
+    </form>
+    <p class="p-help"><a href="/admin/">Wróć do logowania</a></p>
+  </div>
+</PanelLayout>
+
+<style>
+  .login {
+    max-width: 440px;
+    margin: 8vh auto 0;
+  }
+</style>

@@ -1,0 +1,100 @@
+---
+import PanelLayout from '../../components/panel/PanelLayout.astro';
+import { getUser } from '../../lib/panel/auth';
+import { env } from '../../lib/panel/db';
+import { MIGRATIONS, appliedRows, withPool } from '../../lib/wspolne/migracje';
+
+// Pulpit panelu: skróty do modułów i ostrzeżenia dla administratora (migracje, brakujące zmienne Vercel).
+export const prerender = false;
+const user = await getUser(Astro.cookies);
+if (!user) return Astro.redirect('/admin/');
+const isAdmin = user.role === 'admin';
+
+// Zmienne środowiskowe potrzebne do pełnego działania panelu (lista tylko dla administratora).
+const BRAKI: Record<string, string> = {
+  RESEND_API_KEY: 'kody logowania, linki do hasła i wysyłki mailowe nie wyjdą',
+  RESEND_WEBHOOK_SECRET: 'odbicia i skargi z Resend nie będą zapisywane',
+  GITHUB_CONTENT_TOKEN: 'edycja aktualności i osi czasu z panelu nie działa',
+};
+const brakujace = isAdmin ? Object.keys(BRAKI).filter((k) => !env(k)) : [];
+
+// Migracje z plików, których jeszcze nie ma w bazie (tylko dla administratora).
+let oczekujace: string[] = [];
+if (isAdmin) {
+  try {
+    const applied = new Set((await withPool((pool) => appliedRows(pool))).map((a) => a.name));
+    oczekujace = MIGRATIONS.map((m) => m.name).filter((n) => !applied.has(n));
+  } catch {
+    oczekujace = MIGRATIONS.map((m) => m.name);
+  }
+}
+---
+
+<PanelLayout title="Pulpit" user={user} active="pulpit">
+  <h1 class="p-h1">Pulpit</h1>
+  <p class="p-sub">Witaj, {user.name || user.email}. Zapytania, kontakty i wysyłki prowadzisz z tego panelu, a treści strony edytujesz w sekcji „Strona www”.</p>
+
+  {isAdmin && oczekujace.length > 0 && (
+    <div class="p-alert err">
+      Baza danych czeka na migracje: {oczekujace.length}. <a href="/panel/baza-danych/">Uruchom je w „Baza danych”</a>.
+    </div>
+  )}
+
+  {brakujace.length > 0 && (
+    <section class="p-card">
+      <h2 class="h2">Do uzupełnienia w Vercel</h2>
+      <ul class="braki">
+        {brakujace.map((k) => (
+          <li><code>{k}</code>: {BRAKI[k]}.</li>
+        ))}
+      </ul>
+      <p class="p-help">Zmienne dodaje się w Vercel (Settings → Environment Variables), potem wdraża się stronę ponownie.</p>
+    </section>
+  )}
+
+  <div class="tiles">
+    <a class="p-card tile" href="/panel/zapytania/"><b>Zapytania</b><span>Wiadomości z formularza kontaktowego na stronie.</span></a>
+    <a class="p-card tile" href="/panel/kontakty/"><b>Kontakty</b><span>Baza adresów, listy i weryfikacja kategorii.</span></a>
+    {isAdmin && (
+      <a class="p-card tile" href="/panel/wysylki/"><b>Wysyłki</b><span>Kampanie mailowe do osób, które wyraziły zgodę.</span></a>
+    )}
+    <a class="p-card tile" href="/panel/strona/aktualnosci/"><b>Aktualności</b><span>Wpisy w sekcji Aktualności i na stronie głównej.</span></a>
+    <a class="p-card tile" href="/panel/strona/os-czasu/"><b>Oś czasu</b><span>Historia działań Mysłowickiego Alarmu Smogowego.</span></a>
+    <a class="p-card tile" href="/panel/zespol/"><b>Zespół</b><span>Osoby z dostępem do panelu i ich role.</span></a>
+  </div>
+</PanelLayout>
+
+<style>
+  .h2 {
+    font-size: 1rem;
+    margin-bottom: 0.6rem;
+  }
+  .braki {
+    margin: 0 0 0.6rem;
+    padding-left: 1.2rem;
+  }
+  .tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+    gap: 1rem;
+    margin-top: 1.2rem;
+  }
+  .tile {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    color: inherit;
+    text-decoration: none;
+  }
+  .tile:hover {
+    text-decoration: none;
+    border-color: var(--brand);
+  }
+  .tile b {
+    color: var(--ink);
+  }
+  .tile span {
+    color: var(--muted);
+    font-size: 0.9rem;
+  }
+</style>

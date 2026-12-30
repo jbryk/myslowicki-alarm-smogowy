@@ -1,0 +1,56 @@
+---
+import PanelLayout from '../../../components/panel/PanelLayout.astro';
+import { getUser } from '../../../lib/panel/auth';
+import { passwordTokenValid } from '../../../lib/panel/logowanie';
+import { MIN_PASSWORD_LENGTH } from '../../../lib/panel/haslo';
+
+// Ustawienie hasła z linku. Sam GET NIE zużywa tokenu – zużywa go dopiero POST (action=setpassword).
+export const prerender = false;
+if (await getUser(Astro.cookies)) return Astro.redirect('/panel/');
+// Token jest w adresie strony: nie wysyłamy go dalej w nagłówku Referer.
+Astro.response.headers.set('Referrer-Policy', 'no-referrer');
+const token = Astro.url.searchParams.get('t') ?? '';
+const valid = await passwordTokenValid(token);
+const error = Astro.url.searchParams.get('blad');
+---
+
+<PanelLayout title="Nowe hasło">
+  <div class="login p-card">
+    <h1 class="p-h1">Nowe hasło</h1>
+    {
+      valid ? (
+        <>
+          <p class="p-sub">Wpisz hasło (min. {MIN_PASSWORD_LENGTH} znaków). Po zapisaniu zalogujesz się hasłem i kodem z e-maila.</p>
+          {error === 'krotkie' && <div class="p-alert err">Hasło musi mieć co najmniej {MIN_PASSWORD_LENGTH} znaków.</div>}
+          {error === 'rozne' && <div class="p-alert err">Hasła nie są takie same.</div>}
+          {error === 'dlugie' && <div class="p-alert err">Hasło jest za długie (najwyżej 256 znaków).</div>}
+          <form method="post" action="/api/panel/login" class="p-grid">
+            <input type="hidden" name="action" value="setpassword" />
+            <input type="hidden" name="t" value={token} />
+            <label>
+              <span class="p-label">Nowe hasło</span>
+              <input class="p-input" type="password" name="password" required minlength={MIN_PASSWORD_LENGTH} autocomplete="new-password" autofocus />
+            </label>
+            <label>
+              <span class="p-label">Powtórz hasło</span>
+              <input class="p-input" type="password" name="password2" required minlength={MIN_PASSWORD_LENGTH} autocomplete="new-password" />
+            </label>
+            <button class="p-btn" type="submit">Zapisz hasło</button>
+          </form>
+        </>
+      ) : (
+        <>
+          <div class="p-alert err">Link wygasł albo został już użyty. Poproś o nowy.</div>
+          <p class="p-help"><a href="/admin/haslo/">Wyślij nowy link</a></p>
+        </>
+      )
+    }
+  </div>
+</PanelLayout>
+
+<style>
+  .login {
+    max-width: 440px;
+    margin: 8vh auto 0;
+  }
+</style>

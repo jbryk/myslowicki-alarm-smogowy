@@ -62,7 +62,7 @@ const fmt = (d: Date) => d.toLocaleDateString('pl-PL', { day: 'numeric', month: 
       <h2>Co u nas słychać</h2>
       <div class="grid grid--3">
         {posts.map((p) => (
-          <a class="card news" href={`/aktualnosci/${p.slug}/`}>
+          <a class="card news" href={`/aktualnosci/${p.id}/`}>
             {p.data.obraz && <img class="news-img" src={p.data.obraz} alt="" loading="lazy" width="200" height="200" />}
             <div class="news-txt">
               <time>{fmt(p.data.data)}</time>

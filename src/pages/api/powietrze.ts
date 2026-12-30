@@ -1,4 +1,6 @@
-// Natywna funkcja serverless Vercela: /api/powietrze
+import type { APIRoute } from 'astro';
+
+// Endpoint Astro (funkcja Vercel): GET /api/powietrze
 // Agreguje jakość powietrza: GIOŚ (bez klucza) + Airly + LookO2 + Syngeos (env-key).
 
 const MYS = { lat: 50.2074, lng: 19.1374 };
@@ -13,7 +15,7 @@ const GIOS_STACJE = [
   { id: 805, nazwa: 'Dąbrowa Górnicza, ul. Tysiąclecia', lat: 50.329111, lng: 19.231222 },
 ];
 
-function dist(lat, lng) {
+function dist(lat: number, lng: number) {
   const R = 6371, p = Math.PI / 180;
   const h = 0.5 - Math.cos((lat - MYS.lat) * p) / 2 +
     Math.cos(MYS.lat * p) * Math.cos(lat * p) * (1 - Math.cos((lng - MYS.lng) * p)) / 2;
@@ -21,20 +23,20 @@ function dist(lat, lng) {
 }
 const GIOS_KOLOR = ['#57b108', '#b0dd10', '#ffd911', '#e58100', '#e50000', '#990000'];
 
-function pick(o, ...keys) {
+function pick(o: Record<string, any> | undefined, ...keys: string[]): any {
   if (!o) return undefined;
-  const lower = {};
+  const lower: Record<string, any> = {};
   for (const k of Object.keys(o)) lower[k.toLowerCase()] = o[k];
   for (const k of keys) if (lower[k.toLowerCase()] !== undefined) return lower[k.toLowerCase()];
   return undefined;
 }
-const liczba = (v) => {
-  const n = parseFloat(v);
+const liczba = (v0: unknown) => {
+  const n = parseFloat(String(v0));
   return Number.isFinite(n) ? n : null;
 };
 
 // Indeks jakości powietrza z poziomów pyłów (progi GIOŚ)
-function indeksZPylow(pm10, pm25) {
+function indeksZPylow(pm10: number | null, pm25: number | null) {
   const l10 = pm10 == null ? -1 : pm10 <= 20 ? 0 : pm10 <= 50 ? 1 : pm10 <= 80 ? 2 : pm10 <= 110 ? 3 : pm10 <= 150 ? 4 : 5;
   const l25 = pm25 == null ? -1 : pm25 <= 13 ? 0 : pm25 <= 35 ? 1 : pm25 <= 55 ? 2 : pm25 <= 75 ? 3 : pm25 <= 110 ? 4 : 5;
   const lvl = Math.max(l10, l25);
@@ -78,7 +80,7 @@ async function pobierzAirly() {
     if (!inst.ok) return [];
     const lista = await inst.json();
     const punkty = await Promise.all(
-      lista.map(async (i) => {
+      lista.map(async (i: any) => {
         try {
           const m = await fetch(
             `https://airapi.airly.eu/v2/measurements/installation?installationId=${i.id}&indexType=AIRLY_CAQI`,
@@ -87,8 +89,8 @@ async function pobierzAirly() {
           const md = await m.json();
           const cur = md.current || {};
           const idx = (cur.indexes || [])[0] || {};
-          const val = (n) => {
-            const v = (cur.values || []).find((x) => x.name === n);
+          const val = (n: string) => {
+            const v = (cur.values || []).find((x: any) => x.name === n);
             return v ? Math.round(v.value) : null;
           };
           const adr = i.address || {};
@@ -140,21 +142,21 @@ async function pobierzSyngeos() {
     const arr = await list.json();
     if (!Array.isArray(arr)) return [];
     const inBox = arr
-      .filter((o) => {
+      .filter((o: any) => {
         const c = o.coordinates;
         return Array.isArray(c) && c.length === 2 &&
           c[0] >= BBOX.latMin && c[0] <= BBOX.latMax && c[1] >= BBOX.lngMin && c[1] <= BBOX.lngMax;
       })
-      .sort((a, b) => dist(a.coordinates[0], a.coordinates[1]) - dist(b.coordinates[0], b.coordinates[1]))
+      .sort((a: any, b: any) => dist(a.coordinates[0], a.coordinates[1]) - dist(b.coordinates[0], b.coordinates[1]))
       .slice(0, 20);
     const punkty = await Promise.all(
-      inBox.map(async (dev) => {
+      inBox.map(async (dev: any) => {
         try {
           const r = await fetch(`https://api.syngeos.pl/api/public/data/device/${dev.id}`);
           const d = await r.json();
           if (!d || !Array.isArray(d.sensors)) return null;
-          const val = (name) => {
-            const s = d.sensors.find((x) => x.name === name);
+          const val = (name: string) => {
+            const s = d.sensors.find((x: any) => x.name === name);
             const v = s && s.data && s.data[0] ? s.data[0].value : null;
             return typeof v === 'number' ? Math.round(v) : null;
           };
@@ -175,14 +177,20 @@ async function pobierzSyngeos() {
   } catch { return []; }
 }
 
-export default async function handler(req, res) {
+export const prerender = false;
+
+export const GET: APIRoute = async () => {
   const [gios, airly, looko2, syngeos] = await Promise.all([
     pobierzGios(), pobierzAirly(), pobierzLooko2(), pobierzSyngeos(),
   ]);
   const punkty = [...gios, ...airly, ...looko2, ...syngeos];
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
   // CDN cache 2h, odświeżanie w tle — chroni limit Airly (~100 zapytań/dobę):
   // ~12 odświeżeń/dobę × (1 + do 6 czujników Airly) = bezpiecznie poniżej limitu.
-  res.setHeader('Cache-Control', 'public, s-maxage=7200, stale-while-revalidate=1800');
-  res.status(200).send(JSON.stringify({ punkty }));
-}
+  return new Response(JSON.stringify({ punkty }), {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'public, s-maxage=7200, stale-while-revalidate=1800',
+    },
+  });
+};

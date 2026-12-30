@@ -1,13 +1,17 @@
-// GitHub OAuth – odbiór kodu i przekazanie tokenu do panelu CMS (Sveltia/Decap)
-export default async function handler(req, res) {
+import type { APIRoute } from 'astro';
+
+// GitHub OAuth – odbiór kodu i przekazanie tokenu do zapasowego edytora /cms/ (Sveltia CMS). Adres: /api/callback.
+export const prerender = false;
+
+export const GET: APIRoute = async ({ url }) => {
   const clientId = process.env.OAUTH_GITHUB_CLIENT_ID;
   const clientSecret = process.env.OAUTH_GITHUB_CLIENT_SECRET;
-  const code = req.query.code;
+  const code = url.searchParams.get('code');
 
-  function page(status, payload) {
+  const html = (status: 'success' | 'error', payload: unknown) => {
     const msg = `authorization:github:${status}:${JSON.stringify(payload)}`;
-    res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.end(`<!doctype html><html><body>
+    return new Response(
+      `<!doctype html><html><body>
 <script>
   (function () {
     function receive(e) {
@@ -18,13 +22,14 @@ export default async function handler(req, res) {
     window.opener && window.opener.postMessage('authorizing:github', '*');
   })();
 </script>
-<p>Logowanie zakończone — możesz zamknąć to okno.</p>
-</body></html>`);
-  }
+<p>Logowanie zakończone. Możesz zamknąć to okno.</p>
+</body></html>`,
+      { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } },
+    );
+  };
 
   if (!clientId || !clientSecret) {
-    page('error', { message: 'Brak konfiguracji OAuth (CLIENT_ID/SECRET).' });
-    return;
+    return html('error', { message: 'Brak konfiguracji OAuth (CLIENT_ID/SECRET).' });
   }
   try {
     const r = await fetch('https://github.com/login/oauth/access_token', {
@@ -34,11 +39,10 @@ export default async function handler(req, res) {
     });
     const data = await r.json();
     if (data.access_token) {
-      page('success', { token: data.access_token, provider: 'github' });
-    } else {
-      page('error', data);
+      return html('success', { token: data.access_token, provider: 'github' });
     }
+    return html('error', data);
   } catch (e) {
-    page('error', { message: String(e) });
+    return html('error', { message: String(e) });
   }
-}
+};

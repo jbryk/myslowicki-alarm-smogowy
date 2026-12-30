@@ -1,0 +1,52 @@
+---
+import PanelLayout from '../../../components/panel/PanelLayout.astro';
+import { getUser } from '../../../lib/panel/auth';
+import { CHALLENGE_COOKIE, CHALLENGE_MINUTES } from '../../../lib/panel/logowanie';
+
+// Drugi krok logowania: 6-cyfrowy kod z e-maila. Bez wyzwania (ciasteczka) nie ma tu czego robić.
+export const prerender = false;
+if (await getUser(Astro.cookies)) return Astro.redirect('/panel/');
+if (!Astro.cookies.get(CHALLENGE_COOKIE)?.value) return Astro.redirect('/admin/');
+const q = Astro.url.searchParams;
+const error = q.get('blad');
+const ERRORS: Record<string, string> = {
+  kod: 'Nieprawidłowy kod. Sprawdź wiadomość i spróbuj ponownie.',
+  limit: 'Wysłaliśmy już maksymalną liczbę kodów. Zaloguj się od nowa.',
+};
+---
+
+<PanelLayout title="Kod logowania">
+  <div class="login p-card">
+    <h1 class="p-h1">Podaj kod z e-maila</h1>
+    <p class="p-sub">Wysłaliśmy 6-cyfrowy kod na Twój adres. Jest ważny {CHALLENGE_MINUTES} minut.</p>
+    {q.has('wyslano') && <div class="p-alert ok">Wysłaliśmy nowy kod. Poprzedni przestał działać.</div>}
+    {error && ERRORS[error] && <div class="p-alert err">{ERRORS[error]}</div>}
+    <form method="post" action="/api/panel/login" class="p-grid">
+      <input type="hidden" name="action" value="code" />
+      <label>
+        <span class="p-label">Kod</span>
+        <input class="p-input code" type="text" name="code" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" minlength="6" autocomplete="one-time-code" autofocus />
+      </label>
+      <button class="p-btn" type="submit">Zaloguj się</button>
+    </form>
+    <div class="p-row">
+      <form method="post" action="/api/panel/login">
+        <input type="hidden" name="action" value="resend" />
+        <button class="p-btn ghost sm" type="submit">Wyślij kod ponownie</button>
+      </form>
+      <a href="/admin/">Wróć</a>
+    </div>
+  </div>
+</PanelLayout>
+
+<style>
+  .login {
+    max-width: 440px;
+    margin: 8vh auto 0;
+  }
+  .code {
+    font-size: 1.6rem;
+    letter-spacing: 0.4em;
+    text-align: center;
+  }
+</style>

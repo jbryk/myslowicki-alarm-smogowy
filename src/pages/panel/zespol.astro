@@ -1,0 +1,238 @@
+---
+import PanelLayout from '../../components/panel/PanelLayout.astro';
+import { getUser } from '../../lib/panel/auth';
+import { q, type User } from '../../lib/panel/db';
+
+export const prerender = false;
+const user = await getUser(Astro.cookies);
+if (!user) return Astro.redirect('/admin/');
+const users = await q<User & { has_password: boolean }>(
+  `select u.id, u.email, u.name, u.title, u.phone, u.role, u.active, (u.password_hash is not null) as has_password
+     from users u order by u.active desc, u.name`,
+);
+const isAdmin = user.role === 'admin';
+---
+
+<PanelLayout title="Zespół" user={user} active="zespol">
+  <h1 class="p-h1">Zespół</h1>
+  <p class="p-sub">Osoby z dostępem do panelu. Logują się hasłem, a potem kodem z e-maila.</p>
+
+  {
+    !isAdmin && (
+      <section class="p-card">
+        <h2 class="h2">Mój profil</h2>
+        <form class="p-grid cols-3 user-form" data-id={user.id}>
+          <label><span class="p-label">Imię i nazwisko</span><input class="p-input" name="name" value={user.name} required /></label>
+          <label><span class="p-label">Stanowisko</span><input class="p-input" name="title" value={user.title} placeholder="np. Kierownik działu detekcji" /></label>
+          <label><span class="p-label">Telefon</span><input class="p-input" name="phone" value={user.phone} placeholder="+48 …" /></label>
+          <div class="p-row"><button class="p-btn" type="submit">Zapisz</button><span class="msg muted" /></div>
+        </form>
+      </section>
+    )
+  }
+
+  <section class="p-card">
+    <h2 class="h2">Członkowie zespołu ({users.length})</h2>
+    {
+      isAdmin ? (
+        <div class="rows">
+          <div class="row-head">
+            <span>Imię i nazwisko / e-mail</span>
+            <span>Stanowisko</span>
+            <span>Telefon</span>
+            <span>Rola</span>
+            <span />
+          </div>
+          {users.map((u) => {
+            const self = u.id === user.id;
+            return (
+              <form class:list={['row-form user-form', !u.active && 'inactive', self && 'self']} data-id={u.id} data-name={u.name || u.email}>
+                <span class="who">
+                  <input class="p-input" name="name" value={u.name} placeholder="Imię i nazwisko" aria-label="Imię i nazwisko" />
+                  <input class="p-input email" type="email" name="email" value={u.email} aria-label="E-mail" required />
+                  <span class="muted small">hasło: {u.has_password ? 'ustawione' : 'brak'}</span>
+                </span>
+                <input class="p-input" name="title" value={u.title} placeholder="Stanowisko" aria-label="Stanowisko" />
+                <input class="p-input" name="phone" value={u.phone} placeholder="Telefon" aria-label="Telefon" />
+                <span class="role">
+                  <select class="p-select" name="role" aria-label="Rola">
+                    <option value="member" selected={u.role === 'member'}>członek</option>
+                    <option value="admin" selected={u.role === 'admin'}>administrator</option>
+                  </select>
+                  {self ? (
+                    <span class="muted small">to Ty</span>
+                  ) : (
+                    <label class="act">
+                      <input type="checkbox" name="active" checked={u.active} /> aktywny
+                    </label>
+                  )}
+                </span>
+                <span class="btns">
+                  <button class="p-btn sm" type="submit">Zapisz</button>
+                  <button class="p-btn ghost sm reset" type="button" title="Wyślij e-mail z linkiem do ustawienia hasła">Link do hasła</button>
+                  {!self && (
+                    <button class="p-btn danger sm del" type="button" title="Usuń osobę z panelu">
+                      Usuń
+                    </button>
+                  )}
+                </span>
+                <span class="msg muted small" />
+              </form>
+            );
+          })}
+        </div>
+      ) : (
+        <div class="scroll">
+          <table class="p-table">
+            <thead>
+              <tr><th>Osoba</th><th>Stanowisko</th><th>Telefon</th><th>Rola</th></tr>
+            </thead>
+            <tbody>
+              {users.map((u) => (
+                <tr class={u.active ? '' : 'inactive'}>
+                  <td><b>{u.name || '–'}</b><br /><span class="muted small">{u.email}</span></td>
+                  <td>{u.title}</td>
+                  <td>{u.phone}</td>
+                  <td>{u.role === 'admin' ? 'administrator' : 'członek'}{!u.active && ' (wyłączony)'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )
+    }
+    {isAdmin && <p class="p-help">„Aktywny” odznaczony = osoba nie może się zalogować, ale zostaje w historii. „Usuń” kasuje ją z panelu.</p>}
+  </section>
+
+  {
+    isAdmin && (
+      <section class="p-card">
+        <h2 class="h2">Dodaj osobę</h2>
+        <form class="p-grid cols-3 user-form" data-id="">
+          <label><span class="p-label">E-mail</span><input class="p-input" type="email" name="email" required placeholder="adres@przyklad.pl" /></label>
+          <label><span class="p-label">Imię i nazwisko</span><input class="p-input" name="name" required /></label>
+          <label><span class="p-label">Stanowisko</span><input class="p-input" name="title" /></label>
+          <label><span class="p-label">Telefon</span><input class="p-input" name="phone" /></label>
+          <label><span class="p-label">Rola</span>
+            <select class="p-select" name="role"><option value="member">członek</option><option value="admin">administrator</option></select>
+          </label>
+          <label class="act"><input type="checkbox" name="sendPasswordLink" checked /> wyślij link do ustawienia hasła</label>
+          <div class="p-row"><button class="p-btn" type="submit">Dodaj</button><span class="msg muted" /></div>
+        </form>
+        <p class="p-help">Nowa osoba loguje się na stronie <b>/admin/</b>: hasło, a potem kod z e-maila. Hasło ustawia sama z linku z wiadomości.</p>
+      </section>
+    )
+  }
+</PanelLayout>
+
+<script>
+  const post = async (body: Record<string, unknown>) => {
+    const res = await fetch('/api/panel/team', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return { ok: res.ok, out: await res.json().catch(() => ({})) };
+  };
+  document.querySelectorAll<HTMLFormElement>('.user-form').forEach((form) => {
+    const msg = form.querySelector('.msg')!;
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const body: Record<string, unknown> = Object.fromEntries(fd);
+      body.id = form.dataset.id;
+      if (form.querySelector('[name=active]')) body.active = fd.has('active');
+      msg.textContent = 'Zapisuję…';
+      const { ok, out } = await post(body);
+      msg.textContent = ok ? 'Zapisano' : (out.error ?? 'Błąd');
+      if (ok && !form.dataset.id) location.reload();
+      if (ok) setTimeout(() => (msg.textContent = ''), 2500);
+    });
+    form.querySelector('.reset')?.addEventListener('click', async () => {
+      msg.textContent = 'Wysyłam…';
+      const { ok, out } = await post({ id: form.dataset.id, action: 'reset' });
+      msg.textContent = !ok ? (out.error ?? 'Błąd') : out.sent ? 'Link wysłany' : 'Nie wysłano (limit linków lub osoba wyłączona)';
+    });
+    form.querySelector('.del')?.addEventListener('click', async () => {
+      if (!confirm(`Usunąć „${form.dataset.name}” z panelu?\n\nJeśli ktoś tylko odchodzi na chwilę, wystarczy odznaczyć „aktywny”.`)) return;
+      const { ok, out } = await post({ id: form.dataset.id, action: 'delete' });
+      if (ok) form.remove();
+      else msg.textContent = out.error ?? 'Nie udało się usunąć.';
+    });
+  });
+</script>
+
+<style>
+  .h2 {
+    font-size: 1rem;
+    margin-bottom: 0.75rem;
+  }
+  .scroll {
+    overflow-x: auto;
+  }
+  .rows {
+    display: grid;
+  }
+  .row-head,
+  .row-form {
+    display: grid;
+    grid-template-columns: minmax(220px, 1.4fr) minmax(140px, 1fr) 150px 150px auto;
+    gap: 0.5rem;
+    align-items: start;
+  }
+  .row-head {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+    font-weight: 700;
+    padding: 0 0 0.4rem;
+  }
+  .row-form {
+    border-top: 1px solid var(--line);
+    padding: 0.6rem 0;
+  }
+  .row-form.self {
+    background: var(--bg-soft);
+    box-shadow: 0 0 0 6px var(--bg-soft);
+    border-radius: 4px;
+  }
+  .who,
+  .role {
+    display: grid;
+    gap: 0.3rem;
+  }
+  .p-input.email {
+    font-size: 0.82rem;
+    padding: 0.3rem 0.6rem;
+    color: var(--muted);
+  }
+  .btns {
+    display: flex;
+    gap: 0.3rem;
+    flex-wrap: wrap;
+  }
+  .row-form .msg {
+    grid-column: 1 / -1;
+  }
+  .row-form .msg:empty {
+    display: none;
+  }
+  .act {
+    display: flex;
+    gap: 0.3rem;
+    align-items: center;
+    white-space: nowrap;
+    font-size: 0.82rem;
+  }
+  .inactive {
+    opacity: 0.55;
+  }
+  .small {
+    font-size: 0.78rem;
+  }
+  @media (max-width: 1000px) {
+    .row-head {
+      display: none;
+    }
+    .row-form {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+</style>
